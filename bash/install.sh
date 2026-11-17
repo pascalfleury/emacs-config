@@ -2,7 +2,7 @@
 set -e
 
 # Trick to make it work on Termux
-which "ls" || pkg install debianutils
+#which "ls" || pkg install debianutils
 
 # This is a bit of heuristics to find out what the install system is
 # They are attempted in this order, put the least likely first.
@@ -35,10 +35,10 @@ function install_pkg() {
         shift 2
     fi
 
-      local token=$(echo -n ${INSTALLER} | tr -c '0-9a-zA-Z_' '_')
-      local prefix_var="PKG_PREFIX_${token}"
-      local postfix_var="PKG_POSTFIX_${token}"
+    local token=$(echo -n ${INSTALLER} | tr -c '0-9a-zA-Z_' '_')
+    local prefix_var="PKG_PREFIX_${token}"
+    local postfix_var="PKG_POSTFIX_${token}"
 
-      echo "Trying: ${INSTALLER} install $*"
-      ${!prefix_var} $(which ${INSTALLER}) ${!postfix_var} install "$@"
+    echo "Trying: ${INSTALLER} install $*"
+    ${!prefix_var} $(which ${INSTALLER}) ${!postfix_var} install "$@"
 }
