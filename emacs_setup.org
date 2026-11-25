@@ -24,39 +24,10 @@ They usually live temporarily in my =~/.emacs= until I am happy, in which case I
   - [[https://github.com/yjwen/org-reveal][ox-reveal]] (see [[https://github.com/yjwen/org-reveal#set-the-location-of-revealjs][installation]])
 
 ** Make the config work fine when initially installed
-*** DONE F12 does not find any files
-CLOSED: [2021-06-04 Fri 22:36]
-:LOGBOOK:
-- State "DONE"       from "TODO"       [2021-06-04 Fri 22:36]
-- State "TODO"       from              [2021-02-03 Wed 16:52]
-:END:
-because nothing is set in the =org-agenda-files=
-*** DONE maybe complain when org-directory is not set to an existing directory
-CLOSED: [2021-08-19 Thu 16:45]
-:LOGBOOK:
-- State "DONE"       from "TODO"       [2021-08-19 Thu 16:45]
-- State "TODO"       from              [2021-02-03 Wed 16:53]
-:END:
 *** TODO Avoid showing the welcome screen if a file was requested on cmdline
 :LOGBOOK:
 - State "TODO"       from              [2021-06-04 Fri 23:41]
 :END:
-*** DONE Tangle the config file into =~/.emacs.d/personal.el= and have =~/.emacs.d/init.el= load that.
-CLOSED: [2021-09-13 Mon 23:16]
-:LOGBOOK:
-- State "DONE"       from "TODO"       [2021-09-13 Mon 23:16]
-- State "TODO"       from              [2021-08-19 Thu 16:46]
-:END:
-*** CANCELLED Shortcuts to access VTerm directly (C-p w t) and toggle it
-CLOSED: [2024-07-22 Mon 22:35]
-:LOGBOOK:
-- State "CANCELLED"  from "NEXT"       [2024-07-22 Mon 22:35] \\
-  Moved to =eat= instead.
-- State "NEXT"       from              [2023-11-27 Mon 17:15]
-:END:
-Some information here:
-https://www.reddit.com/r/emacs/comments/tagvgb/how_can_i_create_a_command_to_always_move_focus/
-
 *** NEXT Display the current machine name where the (TRAMP) terminal is running
 :LOGBOOK:
 - State "NEXT"       from              [2023-11-27 Mon 17:16]
@@ -73,8 +44,9 @@ See Karl Voit's setup.
 * Initialize Emacs
 This section sets up Emacs so it can tangle the config, find =use-package=, and find the ELPA repositories where to get the new packages from.
 ** Info header and startup
-Just to add a little information in the tangled file.
+Just to add a little information in the tangled file, and enable lexical binding.
 #+begin_src emacs-lisp
+  ;; -*- lexical-binding: t; -*-
   ;; ===== this file was auto-tangled, only edit the emacs_setup.org =====
   ;; (profiler-start 'cpu)
 #+end_src
@@ -83,15 +55,42 @@ Just to add a little information in the tangled file.
   source "$(dirname $0)"/install.sh
 #+end_src
 
-** Temporarily disable GC
-#+begin_src emacs-lisp
-  ;; Minimize garbage collection during startup
-  (setq gc-cons-threshold most-positive-fixnum)
+** Early init: GC, package-quickstart, and frame defaults
+These run in =early-init.el= *before* =package-initialize= and initial frame creation.
+#+begin_src emacs-lisp :tangle "~/.emacs.d/early-init.el"
+  ;; -*- lexical-binding: t; -*-
+  ;; ===== this file was auto-tangled, only edit the emacs_setup.org =====
 
-  ;; Lower threshold back to 8 MiB (default is 800kB)
+  ;; Minimize GC and file-name handler work during startup.
+  (defvar paf--default-file-name-handler-alist file-name-handler-alist)
+  (setq gc-cons-threshold most-positive-fixnum
+        gc-cons-percentage 0.6
+        file-name-handler-alist nil)
+
+  ;; Compile all ELPA autoloads into a single quickstart file.
+  (setq package-quickstart t)
+
+  ;; Prevent initial frame redraw/flash by setting chrome & theme colors early.
+  (setq frame-resize-pixelwise t)
+  (setq default-frame-alist
+        (append '((menu-bar-lines . 0)
+                  (tool-bar-lines . 0)
+                  (background-color . "#3f3f3f")
+                  (foreground-color . "#f0dfaf"))
+                default-frame-alist))
+#+end_src
+
+Restore GC and file-name handlers once Emacs finishes starting up, and raise process output buffer size for =eglot=, =eat=, and =vterm=:
+#+begin_src emacs-lisp
   (add-hook 'emacs-startup-hook
             (lambda ()
-              (setq gc-cons-threshold (* 2 1024 1024)))) ; 20MB
+              (setq gc-cons-threshold (* 16 1024 1024) ; 16 MiB
+                    gc-cons-percentage 0.1
+                    file-name-handler-alist (append paf--default-file-name-handler-alist
+                                                    file-name-handler-alist))))
+
+  ;; Larger IPC chunk size for LSP servers and terminal emulators.
+  (setq read-process-output-max (* 1024 1024)) ; 1 MiB
 #+end_src
 
 ** MELPA
@@ -100,7 +99,6 @@ Adding my choice of packages repositories.
 Note that 'melpa' is needed for these:
  - hc-zenburn-theme
  - column-enforce-mode
- - popup-kill-ring
  - tj3-mode
  - google-c-style
  - bazel
@@ -124,15 +122,10 @@ Note that 'melpa' is needed for these:
           ("melpa" . -5)
           ("elpa-devel" . -6)
           ))
-  ;; For most of the packages, I want them installed from the repo.
+  ;; Install missing packages automatically and defer loading unless :demand t.
   (require 'use-package-ensure)
-  (setq use-package-always-ensure t)
-#+end_src
-
-From this [[https://github.com/melpa/melpa/issues/7238][bug report]], seems to work:
-#+begin_src emacs-lisp
-  ;; avoid the timeouts we get on Mac when updating packages
-  (setq gnutls-algorithm-priority "NORMAL:-VERS-TLS1.3")
+  (setq use-package-always-ensure t
+        use-package-always-defer t)
 #+end_src
 
 ** Diverse paths
@@ -141,6 +134,9 @@ A set of variables so we can refer to them all over the place.
 Maybe there is a way to auto-detect =emacs-config-directory= (dir of this config file) and generate it with literate programming or such.
 #+name: export-location-variables
 #+begin_src emacs-lisp
+  (unless (boundp 'org-directory)
+    (setq org-directory "~/OrgFiles"))
+
   (setq emacs-config-directory "~/Emacs")
   (setq emacs-config-file      "emacs_setup.org")
   (setq paf-lisp-directory    (expand-file-name "lisp"      emacs-config-directory))
@@ -183,13 +179,6 @@ I set this up to tangle the init org-mode file into the actual Emacs init file a
   (add-hook 'after-save-hook 'tangle-init)
 #+end_src
 
-* Some bandaid
-compat needs to be up-to-date, at version 30.0+
-#+begin_src emacs-lisp
-  (use-package compat
-    :pin gnu)
-#+end_src
-
 * Personal Initialization
 ** Clear =C-p= so I can use it as a prefix
 Remove =C-p= that I want to use for *me* personally as a prefix.
@@ -230,30 +219,11 @@ Here we select the "right" splash screen, depending on if it was started in a co
       (setq initial-buffer-choice (get-resource "welcome_nox.org"))))
 #+end_src
 
-** Initial screen position
-This configures where the initial window will appear on the screen.
-Search for "Window Frame Parameters" in the Elisp  Info manual.
-
-:tangle "~/.emacs.d/early-init.el"
-#+begin_src emacs-lisp :tangle no
-  ;; Setup the initial frame to be right-aligned and full height.
-  (setq default-frame-alist
-         '((fullscreen . fullheight)
-           (left . (- 1))
-           (top . 0)))
-#+end_src
-
-** Resize at pixel-level
-Otherwise resizing will round it at char width/height and not make it play well with the window manager.
-
-#+begin_src emacs-lisp :tangle "~/.emacs.d/early-init.el"
-  (setq frame-resize-pixelwise 't)
-#+end_src
-
 ** Helper Functions
 #+begin_src emacs-lisp
-    (use-package paf-functions
-      :ensure nil)
+  (use-package paf-functions
+    :ensure nil
+    :demand t)
 #+end_src
 
 * Environment
@@ -264,12 +234,6 @@ Set some info about the system.
         (cond ((string-match "android" system-configuration) 'android)
               ((string-match "darwin" system-configuration) 'macos)
               (t system-type)))
-#+end_src
-
-** Browser default
-#+begin_src emacs-lisp :tangle no
-(setq browse-url-generic-program (executable-find "google-chrome")
-  browse-url-browser-function 'browse-url-generic)
 #+end_src
 
 ** Setup server
@@ -299,31 +263,6 @@ Start the background server, so we can use emacsclient. This sets it up for this
     (add-hook 'vterm-mode-hook 'my-configure-emacsclient-env))
   (with-eval-after-load 'eat
     (add-hook 'eat-mode-hook 'my-configure-emacsclient-env))
-#+end_src
-
-** UTF-8
-NOTE: This is a mess. It does not seem to work out of the box, and with this it only sometimes works.
-
- Make Emacs request UTF-8 first when pasting stuff, and in general simply use UTF-8. The rest is legacy anyway, see this chart: [[https://en.wikipedia.org/wiki/UTF-8#/media/File:Unicode_Web_growth.svg][UTF-8 Usage]].
- This setting found in [[https://www.gnu.org/software/emacs/manual/html_node/emacs/Recognize-Coding.html][this page]], albeit after quite some searching.
-#+begin_src emacs-lisp :tangle no
-  ;;(use-package unicode-escape
-  ;;  :init
-  ;;  (setq x-select-request-type '(UTF8_STRING COMPOUND_TEXT TEXT STRING)))
-  ;;(set-language-environment "UTF-8")
-
-  ;; Set the default language and coding system
-  (set-language-environment "UTF-8")
-  (set-default-coding-systems 'utf-8)
-  (setq-default buffer-file-coding-system 'utf-8-unix)
-  (prefer-coding-system 'utf-8)
-  ;; Now do the same for cut/pasting across apps
-  (setq selection-coding-system 'utf-8)
-  (setq x-select-request-type '(UTF8_STRING COMPOUND_TEXT TEXT STRING))
-
-  ;; Other things I found on internet that are documented as being a too big hammer.
-  ;;(setq coding-system-for-read 'utf-8)
-  ;;(setq coding-system-for-write 'utf-8)
 #+end_src
 
 ** Newline (only Unix wanted)
@@ -393,8 +332,11 @@ This will set the frame name to something identifiable when running over exporte
 #+begin_src emacs-lisp
   ;; Persist history over Emacs restarts.
   (use-package savehist
-    :init
-    (setq savehist-additional-variables '(register-alist kill-ring))
+    :ensure nil
+    :demand t
+    :custom
+    (savehist-additional-variables '(register-alist kill-ring))
+    :config
     (savehist-mode 1))
 #+end_src
 
@@ -408,11 +350,11 @@ Added the completion framework [[https://github.com/minad/vertico][vertico]] as 
 #+begin_src emacs-lisp
   ;; Enable vertico
   (use-package vertico
-    :init
-    (vertico-mode)
-    ;; (setq vertico-resize t)  ;; Grow and shrink the Vertico minibuffer
-    (setq vertico-cycle t) ;; Optionally enable cycling for `vertico-next' and `vertico-previous'.
-    )
+    :demand t
+    :custom
+    (vertico-cycle t)
+    :config
+    (vertico-mode 1))
 
   ;; Use the `orderless' completion style. Additionally enable
   ;; `partial-completion' for file path expansion. `partial-completion' is
@@ -420,29 +362,21 @@ Added the completion framework [[https://github.com/minad/vertico][vertico]] as 
   ;; with `find-file' if you enter a wildcard. You may also give the
   ;; `initials' completion style a try.
   (use-package orderless
-    :init
-    (setq completion-styles '(substring orderless)
-          completion-category-defaults nil
-          completion-category-overrides '((file (styles partial-completion)))))
+    :demand t
+    :custom
+    (completion-styles '(substring orderless))
+    (completion-category-defaults nil)
+    (completion-category-overrides '((file (styles partial-completion)))))
 
   ;; A few more useful configurations...
   (use-package emacs
+    :ensure nil
+    :demand t
     :init
-    ;; Add prompt indicator to `completing-read-multiple'.
-    ;; Alternatively try `consult-completing-read-multiple'.
-    (defun crm-indicator (args)
-      (cons (concat "[CRM] " (car args)) (cdr args)))
-    ;;(advice-add #'completing-read-multiple :filter-args #'crm-indicator)
-
     ;; Do not allow the cursor in the minibuffer prompt
     (setq minibuffer-prompt-properties
           '(read-only t cursor-intangible t face minibuffer-prompt))
     (add-hook 'minibuffer-setup-hook #'cursor-intangible-mode)
-
-    ;; Emacs 28: Hide commands in M-x which do not work in the current mode.
-    ;; Vertico commands are hidden in normal buffers.
-    ;; (setq read-extended-command-predicate
-    ;;       #'command-completion-default-include-p)
 
     ;; Enable recursive minibuffers
     (setq enable-recursive-minibuffers t))
@@ -452,30 +386,29 @@ Added the completion framework [[https://github.com/minad/vertico][vertico]] as 
 Also adding more info in the completion buffers with [[https://github.com/minad/marginalia][Marginalia]].
 
 #+begin_src emacs-lisp
-    (use-package marginalia
-      ;; Either bind `marginalia-cycle` globally or only in the minibuffer
-      :bind (("M-A" . marginalia-cycle)
-             :map minibuffer-local-map
-             ("M-A" . marginalia-cycle))
-      :init
-      (marginalia-mode))
+  (use-package marginalia
+    :demand t
+    :bind (("M-A" . marginalia-cycle)
+           :map minibuffer-local-map
+           ("M-A" . marginalia-cycle))
+    :config
+    (marginalia-mode 1))
 #+end_src
 
 ** Consult
 This package brings some commands based on build-in search. See [[https://github.com/minad/consult][consult homepage]] for more details.
 #+begin_src emacs-lisp
-  ;; Example configuration for Consult
   (use-package consult
     :bind (;; C-c bindings (mode-specific-map)
            ("C-c h" . consult-history)
-           ("C-c m" . consult-mode-command)
-           ("C-c b" . consult-bookmark)
+           ("C-c M" . consult-mode-command)
            ("C-c k" . consult-kmacro)
            ;; C-x bindings (ctl-x-map)
            ("C-x M-:" . consult-complex-command)     ;; orig. repeat-complex-command
            ("C-x b" . consult-buffer)                ;; orig. switch-to-buffer
            ("C-x 4 b" . consult-buffer-other-window) ;; orig. switch-to-buffer-other-window
            ("C-x 5 b" . consult-buffer-other-frame)  ;; orig. switch-to-buffer-other-frame
+           ("C-x r b" . consult-bookmark)            ;; orig. bookmark-jump
            ;; Custom M-# bindings for fast register access
            ("M-#" . consult-register-load)
            ("M-'" . consult-register-store)          ;; orig. abbrev-prefix-mark (unrelated)
@@ -511,31 +444,15 @@ This package brings some commands based on build-in search. See [[https://github
            ("M-s L" . consult-line-multi))           ;; needed by consult-line to detect isearch
 
     :init
-    ;; Optionally configure the register formatting. This improves the register
-    ;; preview for `consult-register', `consult-register-load',
-    ;; `consult-register-store' and the Emacs built-ins.
     (setq register-preview-delay 0
           register-preview-function #'consult-register-format)
-
-    ;; Optionally tweak the register preview window.
-    ;; This adds thin lines, sorting and hides the mode line of the window.
     (advice-add #'register-preview :override #'consult-register-window)
-
-    ;; Optionally replace `completing-read-multiple' with an enhanced version.
-    ;;(advice-add #'completing-read-multiple :override #'consult-completing-read-multiple)
 
     ;; Use Consult to select xref locations with preview
     (setq xref-show-xrefs-function #'consult-xref
           xref-show-definitions-function #'consult-xref)
 
     :config
-    ;; Optionally configure preview. The default value
-    ;; is 'any, such that any key triggers the preview.
-    ;; (setq consult-preview-key 'any)
-    ;; (setq consult-preview-key (kbd "M-."))
-    ;; (setq consult-preview-key (list (kbd "<S-down>") (kbd "<S-up>")))
-    ;; For some commands and buffer sources it is useful to configure the
-    ;; :preview-key on a per-command basis using the `consult-customize' macro.
     (consult-customize
      consult-theme
      :preview-key '(:debounce 0.2 any)
@@ -545,43 +462,21 @@ This package brings some commands based on build-in search. See [[https://github
      consult-source-project-recent-file
      :preview-key "M-.")
 
-    ;; Optionally configure the narrowing key.
-    ;; Both < and C-+ work reasonably well.
-    (setq consult-narrow-key "<") ;; (kbd "C-+")
+    (setq consult-narrow-key "<")
 
-    ;; Optionally make narrowing help available in the minibuffer.
-    ;; You may want to use `embark-prefix-help-command' or which-key instead.
-    ;; (define-key consult-narrow-map (vconcat consult-narrow-key "?") #'consult-narrow-help)
-
-    ;; Project root: the default `consult-project-function' already uses project.el.
-  )
+    ;; Integrate Perspective buffer source into `consult-buffer'.
+    (with-eval-after-load 'perspective
+      (consult-customize consult-source-buffer :hidden t :default nil)
+      (add-to-list 'consult-buffer-sources persp-consult-source)))
 #+end_src
 
 ** Corfu
 #+begin_src emacs-lisp
   (use-package corfu
-    ;; Optional customizations
-    ;; :custom
-    ;; (corfu-cycle t)                ;; Enable cycling for `corfu-next/previous'
-    ;; (corfu-auto t)                 ;; Enable auto completion
-    ;; (corfu-separator ?\s)          ;; Orderless field separator
-    ;; (corfu-quit-at-boundary nil)   ;; Never quit at completion boundary
-    ;; (corfu-quit-no-match nil)      ;; Never quit, even if there is no match
-    ;; (corfu-preview-current nil)    ;; Disable current candidate preview
-    ;; (corfu-preselect 'prompt)      ;; Preselect the prompt
-    ;; (corfu-on-exact-match nil)     ;; Configure handling of exact matches
-    ;; (corfu-scroll-margin 5)        ;; Use scroll margin
-
-    ;; Enable Corfu only for certain modes. See also `global-corfu-modes'.
-    ;; :hook ((prog-mode . corfu-mode)
-    ;;        (shell-mode . corfu-mode)
-    ;;        (eshell-mode . corfu-mode))
-
-    ;; Recommended: Enable Corfu globally.  This is recommended since Dabbrev can
-    ;; be used globally (M-/).  See also the customization variable
-    ;; `global-corfu-modes' to exclude certain modes.
-    :init
-    (global-corfu-mode))
+    :demand t
+    :bind (("C-." . completion-at-point))
+    :config
+    (global-corfu-mode 1))
 #+end_src
 
 * Managing Buffers
@@ -635,75 +530,69 @@ A minor-mode to deal with lots of popup windows and bring some order in them.
 See [[https://github.com/karthink/popper][github:popper]] for more information.
 #+begin_src emacs-lisp
   (use-package popper
-    :after project
+    :demand t
     :bind (("<C-tab>"   . popper-toggle-latest)
            ("<C-S-tab>" . popper-cycle)
            ("<C-M-tab>" . popper-toggle-type))
-    :init
-    (setq popper-reference-buffers
-          '("\\*Messages\\*"
-            "\\*Bufler\\*"
-            "Output\\*$"
-            help-mode
-            compilation-mode))
-    (setq popper-group-function #'popper-group-by-project)
+    :custom
+    (popper-reference-buffers
+     '("\\*Messages\\*"
+       "\\*Bufler\\*"
+       "Output\\*$"
+       help-mode
+       compilation-mode))
+    (popper-group-function #'popper-group-by-project)
+    :config
+    (require 'project)
     (popper-mode +1))
 #+end_src
 
 ** [[https://github.com/nex3/perspective-el][perspective]]
 #+begin_src emacs-lisp
   (use-package perspective
+    :demand t
     :bind (("C-x C-b" . persp-list-buffers)
-           ("C-x b" . persp-switch-to-buffer*)
            ("C-x k" . persp-kill-buffer*))
-    :custom (persp-mode-prefix-key (kbd "C-c M-p"))
-    :hook   (kill-emacs-hook . persp-state-save)
-    :init   (persp-mode)
-    :config (setq persp-state-default-file
-                  (expand-file-name "perspective.save" user-emacs-directory)))
+    :custom
+    (persp-mode-prefix-key (kbd "C-c M-p"))
+    (persp-state-default-file
+     (expand-file-name "perspective.save" user-emacs-directory))
+    :hook (kill-emacs . persp-state-save)
+    :config
+    (persp-mode 1))
 #+end_src
 
 ** display some buffer in a particular location
 
 #+begin_src emacs-lisp
-  (defun paf/display-buffer-at-bottom (&optional slot_index)
-    "Move current buffer to bottom of the frame. Also removes it from the side window."
-    (interactive)
+  (defun paf/display-buffer-at-side (side &optional slot-index)
+    "Move current buffer to SIDE side-window at SLOT-INDEX (default 0)."
     (let ((buffer (current-buffer))
-          (slot_number (if slot_index slot_index 0)))
+          (slot-number (or slot-index 0)))
       (with-current-buffer buffer
         (delete-window)
         (display-buffer-in-side-window
-         buffer `((side . bottom)
-                  (slot . ,slot_number)
+         buffer `((side . ,side)
+                  (slot . ,slot-number)
                   (window-parameters . ((mode-line-format . (" " "%b")))))))))
 
-  (defun paf/display-buffer-at-right (&optional slot_index)
+  (defun paf/display-buffer-at-bottom (&optional slot-index)
+    "Move current buffer to bottom side window."
+    (interactive)
+    (paf/display-buffer-at-side 'bottom slot-index))
+
+  (defun paf/display-buffer-at-right (&optional slot-index)
     "Move current buffer to right side window."
     (interactive)
-    (let ((buffer (current-buffer))
-          (slot_number (if slot_index slot_index 0)))
-      (with-current-buffer buffer
-        (delete-window)
-        (display-buffer-in-side-window
-         buffer `((side . right)
-                  (slot . ,slot_number)
-                  (window-parameters . ((mode-line-format . (" " "%b")))))))))
+    (paf/display-buffer-at-side 'right slot-index))
 
-  (defun paf/display-buffer-at-left (&optional slot_index)
+  (defun paf/display-buffer-at-left (&optional slot-index)
     "Move current buffer to left side window."
     (interactive)
-    (let ((buffer (current-buffer))
-          (slot_number (if slot_index slot_index 0)))
-      (with-current-buffer buffer
-        (delete-window)
-        (display-buffer-in-side-window
-         buffer `((side . left)
-                  (slot . ,slot_number)
-                  (window-parameters . ((mode-line-format . (" " "%b")))))))))
+    (paf/display-buffer-at-side 'left slot-index))
 
   (defun paf/display-buffer-reset ()
-    "Re-display the buffer according to buffer-alist."
+    "Re-display the buffer according to `display-buffer-alist'."
     (interactive)
     (let ((buffer (current-buffer)))
       (with-current-buffer buffer
@@ -718,6 +607,7 @@ See [[https://github.com/karthink/popper][github:popper]] for more information.
 
   (use-package window
     :ensure nil
+    :demand t
     :config
     (add-to-list 'display-buffer-alist
                  '("\\*\\(eat\\|vterm\\)\\*<[[:digit:]]+>"
@@ -725,7 +615,6 @@ See [[https://github.com/karthink/popper][github:popper]] for more information.
                    (side . bottom)
                    (slot . 1)  ;; secondary terminals are in slot 1
                    (window-height . (body-lines . 15))
-                   ;(window-width . (body-columns . 75))
                    (window-parameters . ((no-delete-other-windows . t)))))
     (add-to-list 'display-buffer-alist
                  '("\\*\\(eat\\|vterm\\)\\*\\'"
@@ -757,59 +646,38 @@ See [[https://github.com/karthink/popper][github:popper]] for more information.
                    (window-width . (body-columns . 70))
                    (window-parameters . ((no-delete-other-windows . t)
                                          (mode-line-format . (""))))))
-     :bind (("C-x w s" . window-toggle-side-windows)
-            ("C-x w b" . paf/display-buffer-at-bottom)
-            ("C-x w l" . paf/display-buffer-at-left)
-            ("C-x w r" . paf/display-buffer-at-right)
-            ("C-x w R" . paf/display-buffer-reset)))
+    :bind (("C-x w s" . window-toggle-side-windows)
+           ("C-x w b" . paf/display-buffer-at-bottom)
+           ("C-x w l" . paf/display-buffer-at-left)
+           ("C-x w r" . paf/display-buffer-at-right)
+           ("C-x w R" . paf/display-buffer-reset)))
 
-    (defun paf/toggle-calendar-buffer ()
-      "Will show/hide the calendar on the side window"
-      (interactive)
-      (let* ((agenda-buffer-name "*Org Agenda*")
-             (agenda (get-buffer agenda-buffer-name)))
-        (if agenda
-            (if (get-buffer-window agenda 'visible)
-                (delete-windows-on agenda)
-              (pop-to-buffer agenda))
-          (org-agenda))))
+  (defun paf/toggle-calendar-buffer ()
+    "Will show/hide the calendar on the side window."
+    (interactive)
+    (let* ((agenda-buffer-name "*Org Agenda*")
+           (agenda (get-buffer agenda-buffer-name)))
+      (if agenda
+          (if (get-buffer-window agenda 'visible)
+              (delete-windows-on agenda)
+            (pop-to-buffer agenda))
+        (org-agenda))))
 
-    (global-set-key (kbd "C-x w a") 'paf/toggle-calendar-buffer)
-    (global-set-key (kbd "C-<f3>") 'paf/toggle-calendar-buffer)
-
+  (global-set-key (kbd "C-x w a") 'paf/toggle-calendar-buffer)
+  (global-set-key (kbd "C-<f3>") 'paf/toggle-calendar-buffer)
 #+end_src
 
 ** Highlight focused frame/window
-This package dims all windows that do not have the focus, bar a few exceptions.
-
-https://github.com/gonewest818/dimmer.el dims all others in a nice way:
-#+begin_src emacs-lisp :tangle no
-  (use-package dimmer
-    :ensure t
-    :config
-    ;;(setq dimmer-fraction 0.5)
-    ;;(dimmer-configure-which-key)
-    (dimmer-mode t))
-#+end_src
-
-https://github.com/mina86/auto-dim-other-buffers.el/blob/master/README.md is another approach
-#+begin_src emacs-lisp :tangle no
-  (use-package auto-dim-other-buffers
-    :ensure t
-    :config
-    (auto-dim-other-buffers-mode t))
-#+end_src
-
-https://github.com/captainflasmr/selected-window-accent-mode deal with fringes and backgrounds:
+https://github.com/captainflasmr/selected-window-accent-mode deals with fringes and backgrounds:
 #+begin_src emacs-lisp
   (use-package selected-window-accent-mode
-    :ensure t
-    :config
-    (selected-window-accent-mode 1)
+    :demand t
     :custom
     (selected-window-accent-fringe-thickness 0)
     (selected-window-accent-custom-color "seagreen")
-    (selected-window-accent-mode-style 'default))
+    (selected-window-accent-mode-style 'default)
+    :config
+    (selected-window-accent-mode 1))
 #+end_src
 
 ** Move the point in the shell buffer
@@ -909,65 +777,49 @@ These functions help moving the point in the shell without losing the current lo
 #+begin_src emacs-lisp
   (use-package uniquify
     :ensure nil
-    :init
-    (setq uniquify-buffer-name-style 'post-forward-angle-brackets))
+    :custom
+    (uniquify-buffer-name-style 'post-forward-angle-brackets))
 #+end_src
 
 ** Buffer Decorations
-Setup the visual cues about the current editing buffer
+Setup the visual cues about the current editing buffer (toolbar/menubar are disabled in =early-init.el=).
 #+begin_src emacs-lisp
   (column-number-mode t)
   (setq visible-bell t)
   (setq scroll-step 1)
-  (tool-bar-mode -1)
-  (menu-bar-mode -1)
   (setq-default transient-mark-mode t)  ;; highlight selection
 #+end_src
 
 ** dynamic cursor colors
-The cursor is displayed in different colors, depending on overwrite or insert mode.
+The cursor is displayed in different colors depending on read-only, overwrite, or insert mode.
 #+begin_src emacs-lisp
-(setq hcz-set-cursor-color-color "")
-(setq hcz-set-cursor-color-buffer "")
+  (defvar hcz-set-cursor-color-color "")
 
-(defun hcz-set-cursor-color-according-to-mode ()
-  "change cursor color according to some minor modes."
-  ;; set-cursor-color is somewhat costly, so we only call it when needed:
-  (let ((color
-         (if buffer-read-only "orange"
-           (if overwrite-mode "red"
-             "green"))))
-    (unless (and
-             (string= color hcz-set-cursor-color-color)
-             (string= (buffer-name) hcz-set-cursor-color-buffer))
-      (set-cursor-color (setq hcz-set-cursor-color-color color))
-      (setq hcz-set-cursor-color-buffer (buffer-name)))))
+  (defun hcz-set-cursor-color-according-to-mode (&rest _)
+    "Change cursor color according to read-only and overwrite state."
+    (let ((color (cond (buffer-read-only "orange")
+                       (overwrite-mode "red")
+                       (t "green"))))
+      (unless (string= color hcz-set-cursor-color-color)
+        (set-cursor-color (setq hcz-set-cursor-color-color color)))))
 
-(add-hook 'post-command-hook 'hcz-set-cursor-color-according-to-mode)
+  (add-hook 'read-only-mode-hook #'hcz-set-cursor-color-according-to-mode)
+  (add-hook 'overwrite-mode-hook #'hcz-set-cursor-color-according-to-mode)
+  (add-hook 'window-buffer-change-functions #'hcz-set-cursor-color-according-to-mode)
+  (add-hook 'window-selection-change-functions #'hcz-set-cursor-color-according-to-mode)
 #+end_src
 
 ** theme / faces / colors
-I really like the high-contract Zenburn theme.
+I really like the high-contrast Zenburn theme.
 Some colors are not very visible, in particular =eat= uses ANSI blue which is not very readable in Zenburn.
 
 #+begin_src emacs-lisp
-  (use-package hc-zenburn-theme)
-
-  ;; This makes some of the faces a bit more contrasted.
-  ;; faces for general region highlighting zenburn is too low-key.
-  (custom-set-faces
-   '(highlight ((t (:background "forest green"))))
-   '(region ((t (:background "forest green"))))
-   ;;'(default ((t (:family "JetBrains Mono" :foundry "JB" :slant normal :weight extra-light :height 98 :width normal))))
-   ;;
-   '(ansi-color-blue ((t (:background "royal blue" :foreground "royal blue"))))
-   )
-#+end_src
-
-Match theme color during startup as well:
-#+begin_src emacs-lisp :tangle "~/.emacs.d/early-init.el"
-  (set-background-color "#3f3f3f")
-  (set-foreground-color "#f0dfaf")
+  (use-package hc-zenburn-theme
+    :demand t
+    :custom-face
+    (highlight ((t (:background "forest green"))))
+    (region ((t (:background "forest green"))))
+    (ansi-color-blue ((t (:background "royal blue" :foreground "royal blue")))))
 #+end_src
 
 ** Icons
@@ -984,11 +836,11 @@ Don't forget to run =all-the-icons-install-fonts=!
        "Face for hidden folders"
        :group 'all-the-icons-faces)
      ;; for bazel 
-     (add-to-list 'all-the-icons-icon-alist
+     (add-to-list 'all-the-icons-regexp-icon-alist
                   '("^BUILD$" all-the-icons-material "build" :face all-the-icons-blue))
-     (add-to-list 'all-the-icons-icon-alist
+     (add-to-list 'all-the-icons-regexp-icon-alist
                   '("^WORKSPACE$" all-the-icons-faicon "cube" :face all-the-icons-blue))
-     (add-to-list 'all-the-icons-icon-alist
+     (add-to-list 'all-the-icons-regexp-icon-alist
                   '("\\.bzl$" all-the-icons-material "build" :face all-the-icons-blue))
      ;; for protobufs
      (add-to-list 'all-the-icons-extension-icon-alist
@@ -1055,137 +907,48 @@ paf-line-file-encoding :: for the file encoding...
 paf-line-vcs-type :: for the VCS, in case it's text
 paf-line-branch-name :: for the branch/bookmark of the VCS
 
-#+begin_src emacs-lisp :tangle no
-  (defun custom-modeline-file-state ()
-      ((let* (
-              (config-alist
-               '(("*" all-the-icons-faicon-family all-the-icons-faicon "chain-broken" :height 1.2 :v-adjust -0.0)
-                 ("-" all-the-icons-faicon-family all-the-icons-faicon "link" :height 1.2 :v-adjust -0.0)
-                 ("%" all-the-icons-octicon-family all-the-icons-octicon "lock" :height 1.2 :v-adjust 0.1)))
-              (result (cdr (assoc (format-mode-line "%*") config-alist))))
-         (propertize (apply (cadr result) (cddr result))
-                     'face `(:family ,(funcall (car result)))))))
-
-    (defun custom-modeline-mode-icon ()
-      (format " %s"
-              (propertize icon
-                          'help-echo (format "Major-mode: `%s`" major-mode)
-                          'face `(:height 1.2 :family ,(all-the-icons-icon-family-for-buffer)))))
-
-  (defun custom-modeline-region-info ()
-    (when mark-active
-      (let ((words (count-lines (region-beginning) (region-end)))
-            (chars (count-words (region-end) (region-beginning))))
-        (concat
-         (propertize (format "   %s" (all-the-icons-octicon "pencil") words chars)
-                     'face `(:family ,(all-the-icons-octicon-family))
-                     'display '(raise -0.0))
-         (propertize (format " (%s, %s)" words chars)
-                     'face `(:height 0.9))))))
-
-  (defun -custom-modeline-github-vc ()
-    (let ((branch (mapconcat 'concat (cdr (split-string vc-mode "[:-]")) "-")))
-      (concat
-       (propertize (format " %s" (all-the-icons-alltheicon "git")) 'face `(:height 1.2) 'display '(raise -0.1))
-       " Â· "
-       (propertize (format "%s" (all-the-icons-octicon "git-branch"))
-                   'face `(:height 1.3 :family ,(all-the-icons-octicon-family))
-                   'display '(raise -0.1))
-       (propertize (format " %s" branch) 'face `(:height 0.9)))))
-
-  (defun -custom-modeline-svn-vc ()
-    (let ((revision (cadr (split-string vc-mode "-"))))
-      (concat
-       (propertize (format " %s" (all-the-icons-faicon "cloud")) 'face `(:height 1.2) 'display '(raise -0.1))
-       (propertize (format " Â· %s" revision) 'face `(:height 0.9)))))
-
-  (defun custom-modeline-icon-vc ()
-    (when vc-mode
-      (cond
-        ((string-match "Git[:-]" vc-mode) (-custom-modeline-github-vc))
-        ((string-match "SVN-" vc-mode) (-custom-modeline-svn-vc))
-        (t (format "%s" vc-mode)))))
-
-
-  (defun custom-modeline-flycheck-status ()
-    (let* ((text (pcase flycheck-last-status-change
-                   (`finished (if flycheck-current-errors
-                                  (let ((count (let-alist (flycheck-count-errors flycheck-current-errors)
-                                                 (+ (or .warning 0) (or .error 0)))))
-                                    (format "𐄂 %s Issue%s" count (unless (eq 1 count) "s")))
-                                "✔ No Issues"))
-                   (`running     "↻ Running")
-                   (`no-checker  "⚠ No Checker")
-                   (`not-checked "𐄂 Disabled")
-                   (`errored     "⚠ Error")
-                   (`interrupted "⏱ Interrupted")
-                   (`suspicious  ""))))
-      (propertize text
-                  'help-echo "Show Flycheck Errors"
-                  'mouse-face '(:box 1)
-                  'local-map (make-mode-line-mouse-map
-                              'mouse-1 (lambda () (interactive) (flycheck-list-errors))))))
-
-
-  (setq mode-line-format '("%e" (:eval
-                                 (concat
-                                  (custom-modeline-file-state)
-                                  (custom-modeline-mode-icon)
-                                  (custom-modeline-icon-vc)
-                                  (custom-modeline-region-info)
-                                  (custom-modeline-flycheck-status)))))
-#+end_src
-
-Also discovered SmartModeLine that gets me quite a bit there.
+Currently using SmartModeLine to get most of the way there.
 Note that you should *beware escaping hell!!!* What you see on the web page is not exactly what is in the file!!!
 There are many traps in this module, as it does some magic while you're not watching that totally gets in the way when you first try to play with this.
 The web-page examples *cannot be cut/pasted* as they are not escaped properly.
 
 #+begin_src emacs-lisp
   (defun paf/sml-shorten-filepath-setup ()
-    (setq sml/replacer-regexp-list '())
-    (add-to-list 'sml/replacer-regexp-list
-                 '("^~/OrgFiles\\(-priv\\|-prof\\)?" "[Org]") t)
-    ;; This for most code editing tasks
-    (add-to-list 'sml/replacer-regexp-list
-                 '("^~/Projects/\\([^/]*\\)/\\(\\(fig\\|git.?\\|exp\\)-[^/]*\\)" "[🡇\\2]") t)
-    ;; 
-    (add-to-list 'sml/replacer-regexp-list
-                 '("^~/Projects/\\([^/]*\\)" "[\\1]") t)
-    (add-to-list 'sml/replacer-regexp-list
-                 '("^/google/src/cloud/fleury/\\([^/]+\\)" "[⛅\\1]") t)
-    (add-to-list 'sml/replacer-regexp-list '("^~/\\(Emacs\\|.emacs.d\\)" "[]") t)
-    (add-to-list 'sml/replacer-regexp-list '("^~/" "[🏠]") t)
-    ;; path simplifications
-    (add-to-list 'sml/replacer-regexp-list '("/google3/" " //") t)
-    (add-to-list 'sml/replacer-regexp-list '("/nlp/generation/" "/n/g/") t)
-    (add-to-list 'sml/replacer-regexp-list '("/commerce/transaction_safety/" "/c/ts/") t)
-    (add-to-list 'sml/replacer-regexp-list '("/commerce/compliance/orca/" "/🐟/") t)
-    (add-to-list 'sml/replacer-regexp-list '("/commerce/compliance/" "/🛒/") t)
-    (add-to-list 'sml/replacer-regexp-list '("/util/shell/gbash/" "/🗔/") t)
-
-    (add-to-list 'sml/prefix-regexp "\\[[^]]*\\]")
-  )
+    (setq sml/replacer-regexp-list
+          '(("^~/OrgFiles\\(-priv\\|-prof\\)?" "[Org]")
+            ("^~/Projects/\\([^/]*\\)/\\(\\(fig\\|git.?\\|exp\\)-[^/]*\\)" "[🡇\\2]")
+            ("^~/Projects/\\([^/]*\\)" "[\\1]")
+            ("^/google/src/cloud/fleury/\\([^/]+\\)" "[⛅\\1]")
+            ("^~/\\(Emacs\\|.emacs.d\\)" "[]")
+            ("^~/" "[🏠]")
+            ("/google3/" " //")
+            ("/nlp/generation/" "/n/g/")
+            ("/commerce/transaction_safety/" "/c/ts/")
+            ("/commerce/compliance/orca/" "/🐟/")
+            ("/commerce/compliance/" "/🛒/")
+            ("/util/shell/gbash/" "/🗔/")))
+    (add-to-list 'sml/prefix-regexp "\\[[^]]*\\]"))
 
   (use-package smart-mode-line
+    :demand t
+    :custom
+    (sml/theme 'respectful)
+    (sml/name-width 60)
+    (sml/no-confirm-load-theme t)
     :config
-    (setq sml/theme 'respectful)
     (paf/sml-shorten-filepath-setup)
-    (setq sml/name-width 60)
-    (setq sml/no-confirm-load-theme t)
-    (setq sml/use-projectile-p 'after-prefixes)
     (sml/setup))
 
   (use-package rich-minority
-    :config
-    ;(setq rm-whitelist "^ Projectile.*$") ;; read the doc for what to set here!!
-    (setq rm-whitelist "^none$") ;; this will match no minor mode
-    )
+    :after smart-mode-line
+    :custom
+    (rm-whitelist "^none$"))
 #+end_src
 
 ** dired file type colors
 #+begin_src emacs-lisp
   (use-package dired-rainbow
+    :after dired
     :config
     (dired-rainbow-define archive "#555555" ("org_archive" "archive")))
 #+end_src
@@ -1219,13 +982,13 @@ Scrolling in-place info found here: https://stackoverflow.com/questions/8993183/
 #+begin_src emacs-lisp
   (defun scroll-down-in-place (n)
     (interactive "p")
-    (previous-line n)
+    (forward-line (- n))
     (unless (eq (window-start) (point-min))
       (scroll-down n)))
 
   (defun scroll-up-in-place (n)
     (interactive "p")
-    (next-line n)
+    (forward-line n)
     (unless (eq (window-end) (point-max))
       (scroll-up n)))
 
@@ -1241,34 +1004,12 @@ Scrolling in-place info found here: https://stackoverflow.com/questions/8993183/
 #+end_src
 
 ** Text size
-Increase/decrease text size in an entire frame.
-This is heavily inspired from this [[https://stackoverflow.com/questions/24705984/increase-decrease-font-size-in-an-emacs-frame-not-just-buffer][stackoverflow]] post.
+Increase/decrease text size in the current buffer or globally across the frame (built-in since Emacs 29).
 #+begin_src emacs-lisp
-  (defun paf/frame-text-size-adjust (amount &optional frame)
-    "Change font size by amount in the entire frame. Defaults to
-  selected frame if FRAME is nil."
-    (interactive "p")
-    (let* ((current-frame (or frame (selected-frame)))
-           (font (face-attribute 'default :font current-frame))
-           (font-size (font-get font :size))
-           (new-font-size (+ font-size amount)))
-      (set-frame-font (font-spec :size new-font-size) t `(,current-frame))))
-
-  (defun paf/frame-text-scale-increase (&optional amount frame)
-    "Adjust frame font size by amount or 1 if not specified."
-    (interactive "p")
-    (paf/frame-text-size-adjust (or amount 1) frame))
-
-  (defun paf/frame-text-scale-decrease (&optional amount frame)
-    "Adjust frame font size by -amount or -1 if not specified."
-    (interactive "p")
-    (paf/frame-text-size-adjust (- (or amount 1)) frame))
-
-
   (define-key global-map (kbd "C-+") 'text-scale-increase)
   (define-key global-map (kbd "C--") 'text-scale-decrease)
-  (global-set-key (kbd "C-x C-+") 'paf/frame-text-scale-increase)
-  (global-set-key (kbd "C-x C--") 'paf/frame-text-scale-decrease)
+  (global-set-key (kbd "C-x C-+") 'global-text-scale-adjust)
+  (global-set-key (kbd "C-x C--") 'global-text-scale-adjust)
 #+end_src
 
 ** Multiple regions
@@ -1304,13 +1045,13 @@ Configure the shortcuts for multiple cursors
          ("C-c C->" . mc/mark-all-like-this)))
 #+end_src
 
-** ace-jump-mode
-Let's one jump around text.
-The overwritten function (from [[https://emacs.stackexchange.com/questions/76379/how-to-get-ace-window-to-do-row-major-numbering-of-windows][stackexchange]]) makes the numbering row-major instead of the native col-major.
+** avy & ace-window
+Jump around text with =avy= (replaces unmaintained =ace-jump-mode=).
+The overwritten function (from [[https://emacs.stackexchange.com/questions/76379/how-to-get-ace-window-to-do-row-major-numbering-of-windows][stackexchange]]) makes =ace-window= numbering row-major instead of the native col-major.
 #+begin_src emacs-lisp
-  (use-package ace-jump-mode
-    :bind (("C-c C-SPC" . ace-jump-mode)
-           ("C-c C-DEL" . ace-jump-mode-pop-mark)))
+  (use-package avy
+    :bind (("C-c C-SPC" . avy-goto-char-timer)
+           ("C-c C-DEL" . avy-pop-mark)))
 #+end_src
 
 #+begin_src emacs-lisp
@@ -1389,39 +1130,21 @@ This actually computes the entire arithmetic expression that is selected, and re
 ** Mark the 80 cols boundary
 #+begin_src emacs-lisp
   (use-package column-enforce-mode
-    :config
-    (setq column-enforce-column 80)
+    :custom
+    (column-enforce-column 80)
     :bind ("C-c m" . column-enforce-mode))
-  ;; column-enforce-face
-#+end_src
-
-** Better kill ring
-Seen demonstrated by [[https://www.youtube.com/watch?v=LFXA089Tx38][Uncle Dave]]
-#+begin_src emacs-lisp
-  (use-package popup-kill-ring
-    :bind ("M-y" . popup-kill-ring))
 #+end_src
 
 * Cool Packages
 ** annotate-mode
-The file-annotations are store externally. Seems to fail with =args-out-of-range= and then Emacs is confused. (filed issue for this)
+The file-annotations are stored externally. Seems to fail with =args-out-of-range= and then Emacs is confused. (filed issue for this)
 
 Also, it seems to interfere with colorful modes like =magit= or =org-agenda-mode= so that I went with a whitelist instead of the wish of a blacklist of modes.
 
 #+begin_src emacs-lisp
-(use-package annotate
-  :bind ("C-c C-A" . annotate-annotate)  ;; for ledger-mode, as 'C-c C-a' is taken there.
-  :config
-  ;;(add-hook 'org-mode 'annotate-mode)
-  (add-hook 'csv-mode 'annotate-mode)
-  (add-hook 'c-mode 'annotate-mode)
-  (add-hook 'c++-mode 'annotate-mode)
-  (add-hook 'sh-mode 'annotate-mode)
-  ;;(add-hook 'ledger-mode 'annotate-mode)
-;;;  (define-globalized-minor-mode global-annotate-mode annotate-mode
-;;;    (lambda () (annotate-mode 1)))
-;;;  (global-annotate-mode 1)
-  )
+  (use-package annotate
+    :bind ("C-c C-S-a" . annotate-annotate)
+    :hook ((csv-mode c-mode c++-mode c-ts-mode c++-ts-mode sh-mode) . annotate-mode))
 #+end_src
 
 ** web-mode
@@ -1445,41 +1168,24 @@ web-mode with config for my Polymer editing
 This makes the =S= as a hydra sort of the files.
 #+begin_src emacs-lisp
   (use-package dired-quick-sort
-    :init
+    :after dired
+    :custom
     ;; on Mac it complains about ls not being the GNU version.
-    (setq dired-quick-sort-suppress-setup-warning t)
+    (dired-quick-sort-suppress-setup-warning t)
     :config
     (dired-quick-sort-setup))
-  #+end_src
-
-The following only respects the project's =.gitignore= file.
-#+begin_src emacs-lisp :tangle no
-  (use-package dired-gitignore
-    :bind
-    (:map dired-mode-map ("C-." . dired-gitignore-mode)))
 #+end_src
 
 #+begin_src emacs-lisp
   (use-package dired-preview
     :bind
-    (:map dired-mode-map ("P" . dired-preview-mode))
-    ; :config
-    ; (setq dired-preview-ignored-extensions-regexp)
-    )
-#+end_src
-
-#+begin_src emacs-lisp :tangle no
-  (use-package dired-git
-    :hook (dired-mode . dired-git-mode))
+    (:map dired-mode-map ("P" . dired-preview-mode)))
 #+end_src
 
 #+begin_src emacs-lisp
   (use-package dired-git-info
     :bind
-    (:map dired-mode-map (")" . dired-git-info-mode))
-    ; :config
-    ; (setq dired-preview-ignored-extensions-regexp)
-    )
+    (:map dired-mode-map (")" . dired-git-info-mode)))
 #+end_src
 
 ** ini-mode
@@ -1531,25 +1237,14 @@ To help editing YAML files, e.g. when configuring Home Assistant.
 #+begin_src emacs-lisp
   (use-package yaml-ts-mode
     :ensure nil
-    :config
-    ;; to have Return key automatically indent cursor on new line
-    (add-hook 'yaml-ts-mode-hook
-              (lambda ()
-                (define-key yaml-ts-mode-map "\C-m" 'newline-and-indent))))
+    :mode "\\.ya?ml\\'")
 #+end_src
 
 ** taskjuggler-mode (tj3-mode)
+=ox-taskjuggler= itself is configured under =org-export= below.
 #+begin_src emacs-lisp
-  (use-package ox-taskjuggler
-    :ensure nil)
-
   (use-package tj3-mode
-    :after ox-taskjuggler
-    :config
-    (require 'ox-taskjuggler)
-    (custom-set-variables
-     '(org-taskjuggler-process-command "/usr/bin/tj3 --silent --no-color --output-dir %o %f")
-     '(org-taskjuggler-project-tag "PRJ")))
+    :mode "\\.tjp\\'")
 #+end_src
 
 #+begin_src bash :tangle bash/install_deps.sh
@@ -1564,54 +1259,9 @@ To help editing YAML files, e.g. when configuring Home Assistant.
   fi
 #+end_src
 
-** writeroom-mode
-#+begin_src emacs-lisp :tangle no
-(use-package writeroom-mode
-  :init
-  (global-set-key (kbd "C-p W") 'writeroom-mode))
-#+end_src
-
 ** wgrep-mode
 #+begin_src emacs-lisp
-(use-package wgrep)
-#+end_src
-
-** [[https://github.com/ledger/ledger-mode][ledger-mode]]
-*** Cleanup ledger file
-#+begin_src emacs-lisp
-(defun single-lines-only ()
-  "replace multiple blank lines with a single one"
-  (interactive)
-  (goto-char (point-min))
-  (while (re-search-forward "\\(^\\s-*$\\)\n" nil t)
-    (replace-match "\n")
-    (forward-char 1)))
-
-(defun paf/cleanup-ledger-buffer ()
-  "Cleanup the ledger file"
-  (interactive)
-  (delete-trailing-whitespace)
-  (single-lines-only)
-  (ledger-mode-clean-buffer)
-  (ledger-sort-buffer))
-#+end_src
-
-*** Setup
-#+begin_src emacs-lisp :tangle no
-  ;; To get ob-ledger
-  (use-package org-contrib)
-
-  (use-package ledger-mode
-    :pin melpa
-    :bind ("<f6>" . 'paf/cleanup-ledger-buffer)
-    :config
-    (setq ledger-reconcile-default-commodity "CHF")
-    :init
-    (add-hook 'ledger-mode-hook
-              (lambda ()
-                (setq-local tab-always-indent 'complete)
-                (setq-local completion-cycle-threshold t)
-                (setq-local ledger-complete-in-steps t))))
+  (use-package wgrep)
 #+end_src
 
 ** [[http://www.gnu.org/software/hyperbole/][hyperbole]]
@@ -1636,7 +1286,6 @@ NOTE* assigns =hui-search-web= to =C-c C-/= to not clobber the later used =C-c /
   (use-package hyperbole-systems
     :after hyperbole
     :ensure nil)
-
 #+end_src
 
 ** graphviz mode
@@ -1653,16 +1302,6 @@ NOTE* assigns =hui-search-web= to =C-c C-/= to not clobber the later used =C-c /
     :after org
     :config
     (add-to-list 'org-babel-load-languages '(d2 . t)))
-#+end_src
-
-** Google This!
-This package enables to get Google search results within Emacs itself. The default map is bound to =C-c /= so search for thing at point is =C-c / g=.
-
-#+begin_src emacs-lisp
-  (use-package google-this
-    :config
-    (setq google-this-browse-url-function 'eww-browse-url)
-    (google-this-mode 1))
 #+end_src
 
 ** GnuPlot
@@ -1709,61 +1348,44 @@ install_pkg g++
 #+begin_src emacs-lisp
   (use-package treesit
     :ensure nil
-    :config
-    (setq treesit-font-lock-level 4))
+    :custom
+    (treesit-font-lock-level 4))
 
   (use-package treesit-auto
+    :demand t
     :custom
     (treesit-auto-install 'prompt)
     :config
-    ;;(treesit-auto-add-to-auto-mode-alist 'all)
-    (global-treesit-auto-mode))
+    (global-treesit-auto-mode 1))
 #+end_src
 
 *** Tree-sitter folding
 #+begin_src emacs-lisp
   (use-package treesit-fold
+    :defer 1
     :config
-    (global-treesit-fold-mode 1)
-    ;;(global-treesit-fold-indicators-mode 1)
-    )
+    (global-treesit-fold-mode 1))
 #+end_src
 
 ** Project.el (Replacing Projectile)
 #+begin_src emacs-lisp
-    (use-package project
-      :ensure nil
-      :bind-keymap ("C-S-p" . project-prefix-map)
-      :config
-      (defun paf/project-relative-buf-name ()
-        "Rename buffer to be relative to project root."
-        (interactive)
-        (ignore-errors
-          (when-let ((project (project-current)))
-            (rename-buffer
-             (file-relative-name buffer-file-name (project-root project))))))
+  (use-package project
+    :ensure nil
+    :bind-keymap ("C-S-p" . project-prefix-map)
+    :init
+    (defun paf/project-relative-buf-name ()
+      "Rename buffer to be relative to project root."
+      (interactive)
+      (ignore-errors
+        (when-let ((project (project-current)))
+          (rename-buffer
+           (file-relative-name buffer-file-name (project-root project))))))
 
-      (add-hook 'find-file-hook #'paf/project-relative-buf-name))
+    (add-hook 'find-file-hook #'paf/project-relative-buf-name))
 
-    (use-package project-config
-      :after project
-      :ensure nil)
-#+end_src
-
-Also make sure we do have the faster [[https://github.com/ggreer/the_silver_searcher#the-silver-searcher][silver searcher]] version.  This may need you to install the corresponding tool for this, with the following snippet:
-bash/install_deps.sh
-#+begin_src bash :tangle no
-if [[ "$(uname)" == "Darwin" ]]; then
-  install_pkg -x ag the_silver_searcher
-else
-  install_pkg -x ag silversearcher-ag
-fi
-#+end_src
-
-Search the entire project with =C-c p s s= for a regexp. This let's you turn the matching results into an editable buffer using =C-c C-e=. Other keys are listed [[https://github.com/syohex/emacs-helm-ag#keymap][here]].
-
-#+begin_src emacs-lisp :tangle no
-  (use-package ag)
+  (use-package project-config
+    :ensure nil
+    :demand t)
 #+end_src
 
 ** envrc
@@ -1788,84 +1410,42 @@ If you need to create one in a dir, do it like so:
 layout python python3
 #+end_example
 
-Then creates the virtual env for Python like so:
-#+begin_src bash :tangle no
-  python -m venv $PWD/.venv
-#+end_src
+Then create the virtual env for Python with =python -m venv $PWD/.venv=.
 
-** Code completion
-I went with the suggestion found on this [[https://www.juniordeveloperdiaries.com/emacs-intro/][Emacs intro]] guide.
-
-Both =eglot= and =lsp-mode= would need the =company= mode.
-#+begin_src emacs-lisp
-  (use-package company
-    :bind (("C-." . company-complete))
-    :custom
-    (company-idle-delay 1) ;; I always want completion, give it to me asap
-    (company-dabbrev-downcase nil "Don't downcase returned candidates.")
-    (company-show-numbers t "Numbers are helpful.")
-    (company-tooltip-limit 20 "The more the merrier.")
-    :config
-    (global-company-mode) ;; We want completion everywhere
-
-    ;; use numbers 0-9 to select company completion candidates
-    (let ((map company-active-map))
-      (mapc (lambda (x) (define-key map (format "%d" x)
-                          `(lambda () (interactive) (company-complete-number ,x))))
-            (number-sequence 0 9))))
-#+end_src
-
-*** lsp-mode
-#+begin_src emacs-lisp :tangle no
-  ;; Flycheck is the newer version of flymake and is needed to make lsp-mode not freak out.
-  (use-package flycheck
-    :config
-    (add-hook 'prog-mode-hook 'flycheck-mode) ;; always lint my code
-    (add-hook 'after-init-hook #'global-flycheck-mode))
-
-  ;; Package for interacting with language servers
-  (use-package lsp-mode
-    :commands lsp
-    :config
-    (setq lsp-prefer-flymake nil ;; Flymake is outdated
-          lsp-headerline-breadcrumb-mode nil)) ;; I don't like the symbols on the header a-la-vscode, remove this if you like them.
-#+end_src
-
-*** eglot
+** Code completion (eglot)
 #+begin_src emacs-lisp
   (use-package eglot
+    :ensure nil
     :bind (:map eglot-mode-map
-                ("C-c <tab>" . company-complete) ; initiate the completion manually
+                ("C-c <tab>" . completion-at-point)
                 ("C-c e f n" . flymake-goto-next-error)
                 ("C-c e f p" . flymake-goto-prev-error)
                 ("C-c e r"   . eglot-rename)
-                ("C-p a"     . eglot-inlay-hints-mode)))
-
-
-  (customize-set-variable 'eglot-ignored-server-capabilities
-                          '(
-                          :hoverProvider  ;; the documentation shwo on hovering
-                          ;; :completionProvider
-                          ;; :signatureHelpProvider
-                          ;; :definitionProvider
-                          ;; :typeDefinitionProvider
-                          ;; :implementationProvider
-                          ;; :referencesProvider
-                          ;; :documentHighlightProvider
-                          ;; :documentSymbolProvider
-                          ;; :workspaceSymbolProvider
-                          ;; :codeActionProvider
-                          ;; :codeLensProvider
-                          ;; :documentFormattingProvider
-                          ;; :documentRangeFormattingProvider
-                          ;; :documentOnTypeFormattingProvider
-                          ;; :renameProvider
-                          ;; :documentLinkProvider
-                          ;; :colorProvider
-                          ;; :foldingRangeProvider
-                          ;; :executeCommandProvider
-                          ;; :inlayHintProvider
-                            ))
+                ("C-p a"     . eglot-inlay-hints-mode))
+    :custom
+    (eglot-ignored-server-capabilities
+     '(:hoverProvider  ;; the documentation shown on hovering
+       ;; :completionProvider
+       ;; :signatureHelpProvider
+       ;; :definitionProvider
+       ;; :typeDefinitionProvider
+       ;; :implementationProvider
+       ;; :referencesProvider
+       ;; :documentHighlightProvider
+       ;; :documentSymbolProvider
+       ;; :workspaceSymbolProvider
+       ;; :codeActionProvider
+       ;; :codeLensProvider
+       ;; :documentFormattingProvider
+       ;; :documentRangeFormattingProvider
+       ;; :documentOnTypeFormattingProvider
+       ;; :renameProvider
+       ;; :documentLinkProvider
+       ;; :colorProvider
+       ;; :foldingRangeProvider
+       ;; :executeCommandProvider
+       ;; :inlayHintProvider
+       )))
 #+end_src
 
 ** header/implementation toggle
@@ -1884,26 +1464,28 @@ Switch from header to implementation file quickly.
 #+end_src
 
 ** no indentation of namespaces in C++
-Essentially, use the Google C++ style formatting.
+Essentially, use Google C++ style formatting (both classic =cc-mode= and =c-ts-mode= / =c++-ts-mode=).
 #+begin_src emacs-lisp
   (use-package google-c-style
-    :config
-    (add-hook 'c-mode-common-hook 'google-set-c-style)
-    (add-hook 'c-mode-common-hook 'google-make-newline-indent))
+    :hook ((c-mode-common . google-set-c-style)
+           (c-mode-common . google-make-newline-indent)))
 
-  ;;(use-package flymake-google-cpplint)
+  (use-package c-ts-mode
+    :ensure nil
+    :custom
+    (c-ts-mode-indent-offset 2)
+    (c-ts-mode-indent-style #'paf/c-ts-google-style)
+    :config
+    (defun paf/c-ts-google-style ()
+      "K&R indent rules with zero indentation inside C++ namespaces."
+      `(((n-p-gp nil "declaration_list" "namespace_definition") parent-bol 0)
+        ,@(alist-get 'k&r (c-ts-mode--indent-styles 'cpp)))))
 #+end_src
 
 ** ripgrep
-This enables searching recursively in projects.
+Used by =consult-ripgrep= (=M-s r=).
 #+begin_src bash :tangle bash/install_deps.sh
 install_pkg -x rg ripgrep
-#+end_src
-
-#+begin_src emacs-lisp
-  (use-package ripgrep)
-  (use-package projectile-ripgrep
-    :requires (ripgrep projectile))
 #+end_src
 
 ** Deduplicate and sort
@@ -1913,16 +1495,17 @@ Simplify cleanup of =#include= / =typedef= / =using= blocks.
 #+end_src
 
 ** diffing
-[[https://github.com/justbur/emacs-vdiff][vdiff]] let's one compare buffers or files.
+[[https://github.com/justbur/emacs-vdiff][vdiff]] lets one compare buffers or files.
 #+begin_src emacs-lisp
   (use-package vdiff
+    :commands (vdiff-buffers vdiff-files vdiff-buffers3 vdiff-files3)
     :config
-    ; This binds commands under the prefix when vdiff is active.
+    ;; This binds commands under the prefix when vdiff is active.
     (define-key vdiff-mode-map (kbd "C-c") vdiff-mode-prefix-map))
 #+end_src
 
 ** yasnippet / abbrev / auto-yasnippet
-The key for yasnippet expansion is for me =S-TAB= to no clash with regular code indentation.
+The key for yasnippet expansion is for me =S-TAB= to not clash with regular code indentation.
 The snippets are mode-dependent. See the [[http://joaotavora.github.io/yasnippet/][full documentation]].
 
 Some of the keys are listed here. The prefix is =C-c &=
@@ -1937,17 +1520,16 @@ Some of the keys are listed here. The prefix is =C-c &=
 
 #+begin_src emacs-lisp
   (use-package yasnippet
-    :config
-    (setq yas-snippet-dirs
-          (list (expand-file-name "Yasnippets" emacs-config-directory)))
-    (yas-global-mode 1))
+    :hook ((prog-mode org-mode) . yas-minor-mode)
+    :custom
+    (yas-snippet-dirs
+     (list (expand-file-name "Yasnippets" emacs-config-directory))))
 
   (use-package auto-yasnippet
-    :after yasnippet
-    :config
-    (setq aya-case-fold t)
-    (bind-key "C-p C-s c" 'aya-create)
-    (bind-key "C-p C-s e" 'aya-expand))
+    :bind (("C-p C-s c" . aya-create)
+           ("C-p C-s e" . aya-expand))
+    :custom
+    (aya-case-fold t))
 #+end_src
 
 For the abbrev mode, that I use only for correcting typos, I set it up in emacs dir.
@@ -1956,12 +1538,15 @@ To add an abbrev after one has typed something wrong, just use =C-x a i g= (add 
 #+begin_src emacs-lisp
   (use-package abbrev
     :ensure nil
-    :config
-    (setq abbrev-file-name (expand-file-name "abbrev_defs" emacs-config-directory))
-    (setq save-abbrevs 'silent)
+    :custom
+    (abbrev-file-name (expand-file-name "abbrev_defs" emacs-config-directory))
+    (save-abbrevs 'silent)
+    :init
     (setq-default abbrev-mode t)
-    (if (file-exists-p abbrev-file-name)
-        (quietly-read-abbrev-file)))
+    (add-hook 'after-init-hook
+              (lambda ()
+                (when (file-exists-p abbrev-file-name)
+                  (quietly-read-abbrev-file)))))
 #+end_src
 
 ** Selective display
@@ -2019,28 +1604,7 @@ See =gnu.org=  [[https://www.gnu.org/software/emacs/manual/html_node/emacs/GDB-U
 #+begin_src emacs-lisp
   (setq gdb-many-windows t)
   (setq gdb-max-source-window-count 1)
-  ;; (setq gdb-show-main t)
   (setq gdb-restore-window-configuration-after-quit t)
-
-  ;; (setq gdb-default-window-configuration-file "gdb.layout")
-#+end_src
-
-This should display the source code always in the same window when debugging.
-Found on [[https://stackoverflow.com/questions/39762833/emacsgdb-customization-how-to-display-source-buffer-in-one-window][Stack Overflow]].
-
-#+begin_src emacs-lisp :tangle no
-  (add-to-list 'display-buffer-alist
-               (cons 'gdb-source-code-buffer-p
-                     (cons 'display-buffer-use-some-window nil)))
-
-  (defun gdb-source-code-buffer-p (bufName action)
-    "Return whether BUFNAME is a source code buffer and gdb is running."
-    (let ((buf (get-buffer bufName)))
-      (and buf
-            (boundp 'gud-minor-mode)
-            (eq gud-minor-mode 'gdbmi)
-            (with-current-buffer buf
-              (derived-mode-p buf 'c++-mode 'c-mode)))))
 #+end_src
 
 **** Highlight current line
@@ -2092,70 +1656,6 @@ Solution see here: https://weilin2015.wordpress.com/2020/11/16/highlight-gdb-bre
     )
 #+end_src
 
-**** TODO Instrument / advice gdb for restoring layout
-:LOGBOOK:
-- State "TODO"       from              [2022-02-01 Tue 01:01]
-:END:
-Information taken here: https://stackoverflow.com/questions/3860028/customizing-emacs-gdb/41326527
-
-#+begin_src emacs-lisp :tangle no
-  (setq gdb-many-windows nil)
-
-  (defun set-gdb-layout(&optional c-buffer)
-    (if (not c-buffer)
-        (setq c-buffer (window-buffer (selected-window)))) ;; save current buffer
-
-    ;; from http://stackoverflow.com/q/39762833/846686
-    (set-window-dedicated-p (selected-window) nil) ;; unset dedicate state if needed
-    (switch-to-buffer gud-comint-buffer)
-    (delete-other-windows) ;; clean all
-
-    (let* (
-           (w-source (selected-window)) ;; left top
-           (w-gdb (split-window w-source nil 'right)) ;; right bottom
-           (w-locals (split-window w-gdb nil 'above)) ;; right middle bottom
-           (w-stack (split-window w-locals nil 'above)) ;; right middle top
-           (w-breakpoints (split-window w-stack nil 'above)) ;; right top
-           (w-io (split-window w-source (floor(* 0.9 (window-body-height)))
-                               'below)) ;; left bottom
-           )
-      (set-window-buffer w-io (gdb-get-buffer-create 'gdb-inferior-io))
-      (set-window-dedicated-p w-io t)
-      (set-window-buffer w-breakpoints (gdb-get-buffer-create 'gdb-breakpoints-buffer))
-      (set-window-dedicated-p w-breakpoints t)
-      (set-window-buffer w-locals (gdb-get-buffer-create 'gdb-locals-buffer))
-      (set-window-dedicated-p w-locals t)
-      (set-window-buffer w-stack (gdb-get-buffer-create 'gdb-stack-buffer))
-      (set-window-dedicated-p w-stack t)
-
-      (set-window-buffer w-gdb gud-comint-buffer)
-      (set-window-dedicated-p w-gdb t)
-
-      (select-window w-source)
-      (set-window-buffer w-source c-buffer)
-      ))
-
-  (defvar global-config-editing nil "Stores the window configuration before gdb changes it.")
-
-  (defadvice gdb (around args activate)
-    "Change the way to gdb works."
-    (setq global-config-editing (current-window-configuration)) ;; to restore: (set-window-configuration c-editing)
-    ;;(setq global-toolbar-state tool-bar-mode)
-    (let (
-          (c-buffer (window-buffer (selected-window))) ;; save current buffer
-          )
-      ad-do-it
-      (tool-bar-mode 1)
-      (set-gdb-layout c-buffer))
-    )
-
-  (defadvice gdb-reset (around args activate)
-    "Change the way to gdb exit."
-    ad-do-it
-    (tool-bar-mode -1) ;;global-toolbar-state)
-    (set-window-configuration global-config-editing))
-#+end_src
-
 **** Cheatsheet
 
 Here is my cheatsheet for the keyboard commands:
@@ -2183,39 +1683,22 @@ All prefixed with =C-x C-a=
 |            | Jump to current line |    j    |
 |------------+----------------------+---------|
 
-*** LLDB
-This seems to be the more modern way.
-Setup info found here: https://emacs-lsp.github.io/dap-mode/page/configuration/
-#+begin_src emacs-lisp :tangle no
-  (use-package dap-mode
-    :config
-    (dap-mode 1)
-    (dap-tooltip-mode 1)
-    (dap-auto-configure-mode 1)
-    (dap-ui-controls-mode 1)
-    (setq dap-auto-configure-features '(sessions locals breakpoints expressions repl controls tooltip))
-    (add-hook 'dap-stopped-hook
-              (lambda (arg) (call-interactively #'dap-hydra)))
-    (require 'dap-gdb-lldb)
-    (dap-gdb-lldb-setup t))
-#+end_src
-
 ** Terminals
 *** eat
 #+begin_src emacs-lisp
   (use-package eat
+    :commands (eat eat-other-window eat-project)
+    :init
+    (defvar paf/terminal-window-name "*eat*")
+    :custom
+    (eat-line-input-ring-size 1000)
+    (eat-term-scrollback-size 300000)  ;; in chars! nil == unlimited
     :config
     ;; Make the shell grok the ctrl-moves
     (delete [C-left] eat-semi-char-non-bound-keys)
     (delete [C-right] eat-semi-char-non-bound-keys)
     ;; Setup eat in the right mode
-    (eat-update-semi-char-mode-map)
-    ;; Keep the scroll-back buffer in check
-    (setq eat-line-input-ring-size 1000)
-    (setq eat-term-scrollback-size 300000)  ;; in chars! nil == unlimited
-    (setq paf/terminal-window-name "*eat*")
-    (eat-reload)
-    )
+    (eat-update-semi-char-mode-map))
 #+end_src
 *** vterm
 
@@ -2239,14 +1722,10 @@ Setup info found here: https://emacs-lsp.github.io/dap-mode/page/configuration/
 
   (use-package vterm
     ;; Emulate the 'eat' keybindings.
-    :bind (
-           (:map vterm-mode-map
+    :bind ((:map vterm-mode-map
                  ("C-c C-e" . paf/vterm-enter-copy-mode))
            (:map vterm-copy-mode-map
-                 ("C-c C-j" . paf/vterm-exit-copy-mode)))
-    ;;:config
-    ;;(setq paf/terminal-window-name "*vterm*")
-    )
+                 ("C-c C-j" . paf/vterm-exit-copy-mode))))
 #+end_src
 
 ** bazel
@@ -2255,26 +1734,12 @@ Adding support for Bazel
   (use-package bazel)
 #+end_src
 
-** Refactoring
-Using =srefactor= for C/C++. Let's see...
-Taken straight from the doc of =srefactor= at https://github.com/emacsmirror/srefactor
-
-Disabled: =semantic-mode= costs 1.2s at startup, and the bindings live in =c-mode-map= which the tree-sitter modes do not use.
-#+begin_src emacs-lisp :tangle no
-  (use-package srefactor
-    :bind (:map c-mode-map
-           ("C-p S-r" . 'srefactor-refactor-at-point)
-           :map c++-mode-map
-           ("C-p S-r" . 'srefactor-refactor-at-point))
-    :config
-    (semantic-mode 1))
-#+end_src
-
 ** PlatformIO
 Add the few commands to help with selecting boards etc.
 See mode documentation in the [[https://github.com/ZachMassia/platformio-mode][PlatformIO Mode github page]]
 #+begin_src emacs-lisp
-  (use-package platformio-mode)
+  (use-package platformio-mode
+    :commands platformio-mode)
 #+end_src
 
 ** ediff
@@ -2335,66 +1800,7 @@ Displays vertical bars to show indentation visually.
 ** String inflections
 #+begin_src emacs-lisp
   (use-package string-inflection
-    :bind (("C-c C-C" . string-inflection-all-cycle)))
-
-#+end_src
-
-** GPTel / Aidermacs
-
-To setup Aider in a directory, follow the venv setup (with direnv) then install Aider like so:
-
-#+begin_src bash :tangle no
-  pip install aider-install
-  aider-install
-#+end_src
-
-#+begin_src emacs-lisp
-  (when private-use-only
-    (use-package aidermacs
-      :bind ("C-p A" . aidermacs-transient-menu)
-      :custom
-      (aidermacs-extra-args '("--cache-prompts"))
-      :config
-      (setq aidermacs-default-chat-mode 'architect)
-      (setenv "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS" "true")
-      ;; OpenRouter works with these
-      (setq aidermacs-architect-model "openrouter/anthropic/claude-opus-4.7")
-      (setq aidermacs-default-model "openrouter/anthropic/claude-sonnet-4.6")
-
-      ;; Gemini works with these
-      ;(setq aidermacs-architect-model "gemini/gemini-2.5-pro")
-      ;(setq aidermacs-default-model "gemini/gemini-2.5-flash")
-
-      (setq aidermacs-backend 'eat)
-      (put 'aidermacs-program 'safe-local-variable #'stringp)))
-
-  (when private-use-only
-    (use-package gptel
-      :if private-use-only
-      :config
-      (setq gptel-model 'gemini-3.1-pro-preview)
-      (setq gptel-backend (gptel-make-gemini "Gemini"
-                            :key (getenv "GEMINI_API_KEY")
-                            :stream t))))
-#+end_src
-
-** Claude Code IDE
-
-This is the code from https://github.com/manzaltu/claude-code-ide.el
-
-First you need to install the Claude command line (see the [[https://code.claude.com/docs][docs]]).
-Essentially, you need to:
-#+begin_src bash :tangle no
-  curl -fsSL https://claude.ai/install.sh | bash
-#+end_src
-
-#+begin_src emacs-lisp
-  (use-package claude-code-ide
-    :vc (:url "https://github.com/manzaltu/claude-code-ide.el"
-              :rev :newest)
-    :bind ("C-p C" . claude-code-ide-menu)
-    :config
-    (claude-code-ide-emacs-tools-setup)) ; Optionally enable Emacs MCP tools
+    :bind (("C-c C-S-c" . string-inflection-all-cycle)))
 #+end_src
 
 ** Dart
@@ -2402,7 +1808,8 @@ Essentially, you need to:
 This is the Dart setup used in Flutter.
 
 #+begin_src emacs-lisp
-  (use-package dart-mode)
+  (use-package dart-mode
+    :mode "\\.dart\\'")
 
   (use-package lsp-mode
     :hook (dart-mode . lsp-deferred))
@@ -2434,22 +1841,18 @@ If variable =org-directory= is not set yet, map it to my home's files. You may s
 
 *** Set up org itself
 #+begin_src emacs-lisp
-  (if (not (boundp 'org-directory))
-      (setq org-directory "~/OrgFiles"))
-
   (use-package org
-    :config
-    ;;(add-hook 'org-mode-hook 'variable-pitch-mode)
-    (add-hook 'org-mode-hook #'(lambda ()
-                                 (visual-line-mode)
-                                 (org-indent-mode))))
+    :ensure nil
+    :hook (org-mode . visual-line-mode))
 #+end_src
 
 ** Packages / Helper Functions / Tools found on the web / worg
 *** org-protocol
-Let other tools use emacs client to interact.
+Let other tools use emacsclient to interact (loaded lazily once Emacs is idle).
 #+begin_src emacs-lisp
-(require 'org-protocol)
+  (use-package org-protocol
+    :ensure nil
+    :defer 1)
 #+end_src
 
 **** Setup on Mac
@@ -2516,17 +1919,7 @@ Store this following test as the URL part of a browser bookmark.
 : javascript:location.href=(()=>{var selection=()=>{return window.getSelection()};return "org-protocol://capture?"+new URLSearchParams({template:"W",url:location.href,title:document.title,body:selection()})})()
 
 ***** The capture templates
-This is only needed for the =capture= sub-protocol. You need to define a capture template that will be used to insert the blob from what was taken on the webpage.
-#+begin_src emacs-lisp :tangle no
-  ;; Example capture for plain capture:
-  (setq org-capture-templates
-        `(("W" "Web Clips"
-           entry (file+headline ,(org-relative "Inbox.org") "Web Clips")
-           "* %:description\n%U\n[[%:link]]\n%:type %:query\n%?%:initial\n")
-        ;; possibly other templates
-        ))
-#+end_src
-This defines a =W= template and accepts several parameters, which are just a mapping from the ones passed to the URL. With the new style of URLs, this mapping is just an needless annoyance though.
+This is only needed for the =capture= sub-protocol. See =org-capture-templates= below for the =W= template.
 
 |---------------+--------------------|
 | URL query arg | template parameter |
@@ -2597,7 +1990,7 @@ This is a cleaned-up version of the new style capture.
 ****** Code to process the html-capture protocol
 #+begin_src emacs-lisp
   (defun paf/html-to-org-markup (html)
-    "Turns HTML markup into Org markup"
+    "Turns HTML markup into Org markup."
     (let ((substitutions '(("+" . " ")
                            ("\n" . " ")
                            ("<p>" . "")
@@ -2605,9 +1998,7 @@ This is a cleaned-up version of the new style capture.
                            ("<br/?>" . "\n")
                            ("<code>\\([^<]*\\)</code>" . "=\\1=")
                            ("</?b>" . "*")
-                           ("</?i>" . "/")
-                           ;; ("" . "")
-                           ))
+                           ("</?i>" . "/")))
           ;; Cleanup removes unwanted remaining markup.
           (cleanup '(("</?[^>]*>" . " ")
                      ("  *" . " "))))
@@ -2616,26 +2007,11 @@ This is a cleaned-up version of the new style capture.
       (dolist (elt cleanup html)
         (setq html (replace-regexp-in-string (car elt) (cdr elt) html)))))
 
-  ;; An expression to test the above function
-  ;;  (paf/html-to-org-markup "<p>Some+<b>notes</b>+<pre><code>here</code></pre></p>Q")
-
   (defun paf/html-cleanup (html)
     (replace-regexp-in-string "+" " " html))
 
   (defun paf/org-protocol-html-capture (info)
-    "Process an org-protocol://html-capture style url with INFO.
-
-  The sub-protocol used to reach this function is set in
-  `org-protocol-protocol-alist'.
-
-  This function detects an URL, with the following parameters:
-    javascript:location.href = 'org-protocol://html-capture?' +
-       new URLSearchParams({
-          template: 'W',
-          url:location.href,
-          title:document.title,
-          body:html_selection()})
-  "
+    "Process an org-protocol://html-capture style url with INFO."
     (let* ((parts
             (pcase (org-protocol-parse-parameters info)
               ;; New style links are parsed as a plist.
@@ -2671,11 +2047,12 @@ This is a cleaned-up version of the new style capture.
       ;; through `server-edit', would interpret it as a file name.
       nil))
 
-  ;; Register the new protocol
-  (setq org-protocol-protocol-alist
-        '(("html-capture"
-           :protocol "html-capture"
-           :function paf/org-protocol-html-capture)))
+  ;; Register the new protocol once org-protocol loads.
+  (with-eval-after-load 'org-protocol
+    (add-to-list 'org-protocol-protocol-alist
+                 '("html-capture"
+                   :protocol "html-capture"
+                   :function paf/org-protocol-html-capture)))
 #+end_src
 
 #+begin_src bash :tangle bash/install_deps.sh
@@ -2685,31 +2062,8 @@ This is a cleaned-up version of the new style capture.
   fi
 #+end_src
 
-This is also a very crude way of doing it. Better would be to detect the presence of PanDoc, and then use that. An idea is [[https://stackoverflow.com/questions/20336581/paste-html-into-org-mode-as-org-mode-markup][here]], mostly this code:
-
-#+begin_src emacs-lisp :tangle no
-  (defun kdm/html2org-clipboard ()
-    "Convert clipboard contents from HTML to Org and then paste (yank)."
-    (interactive)
-    (setq cmd "osascript -e 'the clipboard as \"HTML\"' | perl -ne 'print chr foreach unpack(\"C*\",pack(\"H*\",substr($_,11,-3)))' | pandoc -f html -t json | pandoc -f json -t org")
-    (kill-new (shell-command-to-string cmd))
-    (yank))
-#+end_src
-
 ****** Setup the capture template
-This new protocol can be handled with this capture template:
-#+begin_src emacs-lisp :tangle no
-  ;; Example capture for HTML capture:
-  (setq org-capture-templates
-        `(("H" "HTML Clips"
-           entry (file+headline "Inbox.org" "HTML Clips")
-           "* %:title\n%U\nurl: [[%:url]]\ntype: %:type\n****text\n?%:body\n**** html\n%:html")
-        ;; possibly other templates
-        ))
-#+end_src
-
-This defines a =H= template and accepts several parameters, which are just a mapping from the ones passed to the URL.
-This uses the new style URL, as well as no translation of the arguments.
+See =org-capture-templates= below for the =H= template.
 
 |---------------+--------------------+----------------------------------------|
 | URL query arg | template parameter | What is it?                            |
@@ -2741,58 +2095,28 @@ All the other org-mode placeholders are all usable, e.g. =%U= that inserts an in
   (setq org-tags-column 65)
 #+end_src
 
-**** CANCELLED Update =org-set-tags-to=
-CLOSED: [2021-09-30 Thu 10:37]
-:LOGBOOK:
-- State "CANCELLED"  from "TODO"       [2021-09-30 Thu 10:37] \\
-  I use the built-in stuff now.
-- State "TODO"       from              [2019-01-12 Sat 12:08]
-:END:
-[[https://orgmode.org/worg/doc.html#org-set-tags-to][=org-set-tags-to=]] is gone, and =org-set-tags= with > 1 args is not working.
-Not sure what to replace it with though...
-
-*** Archiving
-Make sure archiving preserves the same tree structure, including when archiving subtrees.
-This is found on [[https://gist.github.com/edgimar/072d99d8650abe81a9fe7c8687c0c993][github Gist from edgimar]]
-
-**** TODO Does not seem to work with archiving org-gcal files.
-:LOGBOOK:
-- State "TODO"       from              [2021-06-03 Thu 00:28]
-:END:
-
-#+begin_src emacs-lisp :tangle no
-  (load-file (expand-file-name "archive-with-ancestors.el"
-                               paf-lisp-directory)
-  ;; Set the function to use for org-archive-default  (C-c C-x C-a)
-  ;;(setq org-archive-location (concat org-directory "/Archive/%s_archive::* Archived"))
-
-  ;; Auto-save the archive buffer
-  (setq org-archive-subtree-save-file-p t)
-
-  ;; (setq org-archive-save-context-info '(time etc.))
-#+end_src
-
 *** Refresh Agenda
 Refresh org-mode agenda regularly.
 [[https://orgmode.org/worg/org-hacks.html#orgab827a7][source on worg]]
-There are two functions that supposedly do the same.
 #+begin_src emacs-lisp
   (defun kiwon/org-agenda-redo-if-visible ()
-    "Call org-agenda-redo function even in the non-agenda buffer."
+    "Call `org-agenda-redo' if the agenda buffer is currently visible."
     (interactive)
-    (let ((agenda-window (get-buffer-window org-agenda-buffer-name t)))
-      (when agenda-window
-        (with-selected-window agenda-window (org-agenda-redo)))))
+    (when (boundp 'org-agenda-buffer-name)
+      (let ((agenda-window (get-buffer-window org-agenda-buffer-name t)))
+        (when agenda-window
+          (with-selected-window agenda-window (org-agenda-redo))))))
 #+end_src
 
 *** Agenda Files
 #+begin_src emacs-lisp
-  ;; Make sure org-agenda-files is defined.
-  (if (eq 0 (length org-agenda-files))
-      (setq org-agenda-files
-            (list (expand-file-name org-directory)
-                  (expand-file-name "Auto" org-directory)
-                  (expand-file-name "Meeting" paf-roam-directory))))
+  ;; Make sure org-agenda-files is defined even before org loads.
+  (when (or (not (boundp 'org-agenda-files))
+            (null org-agenda-files))
+    (setq org-agenda-files
+          (list (expand-file-name org-directory)
+                (expand-file-name "Auto" org-directory)
+                (expand-file-name "Meeting" paf-roam-directory))))
 
   (defun org-get-first-agenda-file ()
     (interactive)
@@ -2806,23 +2130,22 @@ There are two functions that supposedly do the same.
 *** calfw-org
 #+begin_src emacs-lisp
   (use-package calfw
-    :config
-    (setq
-     calendar-month-name-array
-     ["Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"]
-     calendar-day-name-array ["Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat"]
-     calendar-week-start-day 1 ; 0:Sunday, 1:Monday
-     calfw-fchar-junction ?┼
-     calfw-fchar-vertical-line ?│
-     calfw-fchar-horizontal-line ?─
-     calfw-fchar-left-junction ?├
-     calfw-fchar-right-junction ?┤
-     calfw-fchar-top-junction ?┬
-     calfw-fchar-top-left-corner ?┌
-     calfw-fchar-top-right-corner ?┐
-     ))
+    :commands cfw:open-calendar-buffer
+    :custom
+    (calendar-month-name-array
+     ["Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"])
+    (calendar-day-name-array ["Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat"])
+    (calfw-fchar-junction ?┼)
+    (calfw-fchar-vertical-line ?│)
+    (calfw-fchar-horizontal-line ?─)
+    (calfw-fchar-left-junction ?├)
+    (calfw-fchar-right-junction ?┤)
+    (calfw-fchar-top-junction ?┬)
+    (calfw-fchar-top-left-corner ?┌)
+    (calfw-fchar-top-right-corner ?┐))
 
   (use-package calfw-org
+    :commands cfw:open-org-calendar
     :after calfw)
 #+end_src
 
@@ -2839,7 +2162,9 @@ To help debug, use this before running things:
   (use-package request-deferred)
 
   (use-package org-gtasks
-    :load-path (lambda () (expand-file-name "org-gtasks" paf-modules-directory)))
+    :load-path (lambda () (expand-file-name "org-gtasks" paf-modules-directory))
+    :commands (org-gtasks-register-account org-gtasks-pull org-gtasks-push
+               org-gtasks-find-account-by-name))
 
   ;; Helper to sync all task lists for an account
   (defun paf/org-gtasks-sync (account_name)
@@ -2869,10 +2194,6 @@ If you need to debug oauth2, then this will make the request/response be printed
                         '(request-message-level 'blather))
   (setq request-log-level 'debug)
 #+end_src
-
-*** Search in org
-**** org-rifle
-[[https://github.com/alphapapa/org-rifle][org-rifle]] is the swiss-army knife for searching in an org-file.
 
 *** org-clock-convenience
 #+begin_src emacs-lisp
@@ -2906,31 +2227,21 @@ All keys prefixed with =C-c n=
 
 #+begin_src emacs-lisp
   (use-package org-roam
-    :ensure t
     :custom
     (org-roam-directory (file-truename paf-roam-directory))
     (org-roam-db-location (expand-file-name "org-roam.db" paf-roam-directory))
-    ; (org-roam-database-connector 'sqlite-builtin) ;; should work...
     :bind (("C-c n l" . org-roam-buffer-toggle)
            ("C-c n f" . org-roam-node-find)
            ("C-c n c" . org-roam-capture)
            ("C-c n g" . org-roam-graph)
            ("C-c n j" . org-roam-dailies-capture-today)
            ("C-c n i" . org-roam-node-insert))
-    ;;:requires
-    ;;(emacsql emacsql-sqlite-builtin org-roam-protocol)
     :config
     (unless (eq platform-type 'android) (org-roam-db-autosync-mode)))
 #+end_src
 
-These are some extensions to make org-agenda find info in roma files in a reasonable time.
+These are some extensions to make org-agenda find info in roam files in a reasonable time.
 Found on [[https://magnus.therning.org/2021-07-23-keeping-todo-items-in-org-roam-v2.html][Magnus Therning's website]].
-**** DONE This is currently broken as OrgRoam V2 has changed in a non-backwards-compatible way...
-CLOSED: [2021-09-27 Mon 20:42]
-:LOGBOOK:
-- State "DONE"       from "TODO"       [2021-09-27 Mon 20:42]
-- State "TODO"       from              [2021-07-22 Thu 16:09]
-:END:
 
 #+begin_src emacs-lisp
   (use-package org-roam-extras
@@ -2938,29 +2249,12 @@ CLOSED: [2021-09-27 Mon 20:42]
     :after org-roam
     :config
     (setq roam-extras-todo-tag-name "project")
-    ;; set the todo tag to roam fiels when they contain tasks
+    ;; set the todo tag to roam files when they contain tasks
     (add-hook 'find-file-hook #'roam-extras/update-todo-tag)
     (add-hook 'before-save-hook #'roam-extras/update-todo-tag)
     ;; update the agenda-files just before constructing the agenda
     (advice-add 'org-agenda :before #'roam-extras/add-todo-files)
-    (advice-add 'org-agenda :after #'roam-extras/restore-todo-files)
-    )
-#+end_src
-
-EmacSQL will need to get its C-binary compiled, and needs supporting tools. Note that 'tcc' for Termux seems not complete enough for the job.
-#+begin_src bash :tangle bash/install_deps.sh
-  # org-roam needs this binary
-  if [[ "$(uname -o)" == "Android" ]]; then
-      install_pkg -x sqlite3 sqlite
-  else
-      install_pkg -x sqlite3 sqlite3
-  fi
-  # Make sure there is a C compiler for emacsql-sqlite
-  [[ -n "$(which cc)" ]] || install_pkg -x cc clang
-#+end_src
-*** org-kanban
-#+begin_src emacs-lisp :tangle no
-  (use-package org-kanban)
+    (advice-add 'org-agenda :after #'roam-extras/restore-todo-files))
 #+end_src
 
 *** org-reveal
@@ -2976,127 +2270,55 @@ fi
 #+end_src
 
 #+begin_src emacs-lisp
-  (use-package ox-reveal
-    :after (htmlize)
-    :config
-    (setq org-reveal-root (expand-file-name "reveal.js" paf-external-apps-directory)))
-
   (use-package htmlize)
+
+  (use-package ox-reveal
+    :after ox
+    :custom
+    (org-reveal-root (expand-file-name "reveal.js" paf-external-apps-directory)))
 #+end_src
 
 *** org-crypt
 #+begin_src emacs-lisp
-  ;;(require 'epa-file)
-  ;;(epa-file-enable)
   (use-package org-crypt
     :ensure nil
     :after org
+    :custom
+    (org-crypt-key "") ; use symmetric encryption unless key specified
     :config
-    (org-crypt-use-before-save-magic)
-    (setq org-crypt-key "") ; to use symetric encryption unless key specified
-    (setq org-tags-exclude-from-inheritance '("crypt")))
+    (org-crypt-use-before-save-magic))
 #+end_src
 
-#+begin_src emacs-lisp :tangle no
-  (use-package sensitive-mode)
-
-  (setq auto-mode-alist
-        (append '(("\\.gpg$" . sensitive-mode)
-                  ("\\.crypt\\.org$" . sensitive-mode))
-                auto-mode-alist))
-#+end_src
-
-*** iimage (M-I)
-Make the display of images a simple key-stroke away.
+*** Toggle inline images (=M-I=)
+Use Org's built-in =org-toggle-inline-images= instead of =iimage=.
 #+begin_src emacs-lisp
-  (defun paf/org-toggle-iimage-in-org ()
-    "display images in your org file"
-    (interactive)
-    (if (face-underline-p 'org-link)
-        (set-face-underline 'org-link nil)
-      (set-face-underline 'org-link t))
-    (iimage-mode 'toggle))
-
-  (use-package iimage
-    :config
-    (add-to-list 'iimage-mode-image-regex-alist
-                 (cons (concat "\\[\\[file:\\(~?" iimage-mode-image-filename-regex
-                               "\\)\\]")  1))
-    (add-hook 'org-mode-hook (lambda ()
-                               ;; display images
-                               (local-set-key "\M-I" 'paf/org-toggle-iimage-in-org)
-                              )))
+  (with-eval-after-load 'org
+    (define-key org-mode-map (kbd "M-I") #'org-toggle-inline-images))
 #+end_src
 
 *** org-collector
 Collect properties of Org structure items into tables. See documentation in the file.
 #+begin_src emacs-lisp
-(load-file (expand-file-name "org-collector.el" paf-lisp-directory))
+  (use-package org-collector
+    :ensure nil
+    :after org)
 #+end_src
 
 *** orgtbl-aggregate
 Do some transformations of an org-table into another one.
 See the project's [[https://github.com/tbanel/orgaggregate][homepage]]
 #+begin_src emacs-lisp
-  (use-package orgtbl-aggregate)
+  (use-package orgtbl-aggregate
+    :after org)
 #+end_src
 
 *** org-listcruncher
 A long sought after package to help plan scenarios.
 #+begin_src emacs-lisp
-  (use-package org-listcruncher)
+  (use-package org-listcruncher
+    :after org)
 #+end_src
-*** Set date as header for org-gcal event
-#+begin_src emacs-lisp
-  (defun paf/org-timestamp-in-entry ()
-    "Find the first timestamp in an entry.
 
-  Returns the timestamp or nil of none was found."
-    (interactive)
-    (let* ((org-elem (save-excursion
-                       (org-back-to-heading)
-                       (org-element-at-point)))
-           (org-heading (plist-get org-elem 'headline))
-           (elem-min (plist-get org-heading :begin))
-           (elem-max (plist-get org-heading :end))
-           (timestamp-re (org-re-timestamp 'all)))
-      (save-excursion
-        (goto-char elem-min)
-        (if (re-search-forward timestamp-re elem-max t)
-            (let ((match-pos (match-beginning 0)))
-              (goto-char match-pos)
-              (org-element-timestamp-parser)
-              ;;(plist-get (org-element-timestamp-parser) 'timestamp)
-              )))))
-
-  (defun paf/replace-current-heading (new-text)
-    "Replace heading at point by a new text."
-    (interactive "sNew Title: ")
-    (when (org-at-heading-p)
-      (let ((hl-text (nth 4 (org-heading-components))))
-        (unless (or (null hl-text)
-                    (org-string-match-p "^[ \t]*:[^:]+:$" hl-text))
-          (beginning-of-line)
-          (search-forward hl-text (point-at-eol))
-          (replace-string hl-text new-text
-           nil (- (point) (length hl-text)) (point))))))
-
-  (defun paf/org-gcal-date-as-heading ()
-    "This will get the org-gcal date and replace the heading with it."
-    (interactive)
-    (save-excursion
-      (let* ((time-desc (org-gcal--get-time-and-desc))
-             (start-date (plist-get time-desc :start))
-             (elem-timestamp (paf/org-timestamp-in-entry))
-             (formatted-date
-              (if start-date
-                  (org-gcal--format-iso2org start-date org-gcal-local-timezone)
-                (org-timestamp-format elem-timestamp (org-time-stamp-format t t)))))
-        (org-back-to-heading)
-        (paf/replace-current-heading (format "[%s]"
-                                             (substring formatted-date 1 (- (length formatted-date) 1)))))
-      ))
-#+end_src
 *** Set CUSTOM_ID from a slug of the title
 
 This function will populate the missing ones:
@@ -3108,7 +2330,7 @@ This function will populate the missing ones:
   and removes trailing hyphens."
     (let ((slug (replace-regexp-in-string
                  "[^a-zA-Z0-9]+" "-" (downcase reference))))
-      ;; Remove leading an dtrailing hyphens
+      ;; Remove leading and trailing hyphens
       (replace-regexp-in-string "\\(^-+\\)\\|\\(-+$\\)" "" slug)))
 
   (defun paf/org-add-slug-id-to-headlines ()
@@ -3122,7 +2344,7 @@ This function will populate the missing ones:
            (org-entry-put (point) "CUSTOM_ID" slug))))
      nil 'file))
 
-  (defun paf/deterministic-radio-target-reference (element info)
+  (defun paf/deterministic-radio-target-reference (element _info)
     "Generate a deterministic reference for Markdown radio targets."
     (let* ((value (org-element-property :value element)))
       (format "glossary-%s" (paf/sanitize-reference value))))
@@ -3132,27 +2354,23 @@ This function will populate the missing ones:
     (if (eq (org-element-type element) 'radio-target)
         ;; For radio targets, generate ID only from its value.
         (paf/deterministic-radio-target-reference element info)
-        ;; Otherwise, call the original function.
+      ;; Otherwise, call the original function.
       (funcall orig-fun element info)))
 
-  ;; Add the advice. Depth -100 keeps it outside the :override advice
+  ;; Add the advice once ox loads. Depth -100 keeps it outside the :override advice
   ;; added later for the nice ids, which would otherwise shadow it.
-  (advice-add 'org-export-get-reference :around #'paf/org-export-get-reference-around
-              '((depth . -100)))
-  ;; To remove the advice later:
-  ;; (advice-remove 'org-export-get-reference #'paf/org-export-get-reference-around)
+  (with-eval-after-load 'ox
+    (advice-add 'org-export-get-reference :around #'paf/org-export-get-reference-around
+                '((depth . -100))))
 #+end_src
 
 *** org-present
 This is following the excellent video from [[https://systemcrafters.net/emacs-tips/presentations-with-org-present/][System Crafters]].
 #+begin_src emacs-lisp
   (use-package visual-fill-column
-    :config
-    (setq visual-fill-column-width 110
-          visual-fill-column-center-text t))
-
-  ;; Load org-faces to make sure we can set appropriate faces
-  (require 'org-faces)
+    :custom
+    (visual-fill-column-width 110)
+    (visual-fill-column-center-text t))
 
   ;; Hide emphasis markers on formatted text
   (setq org-hide-emphasis-markers t)
@@ -3174,7 +2392,7 @@ This is following the excellent video from [[https://systemcrafters.net/emacs-ti
     (setq header-line-format " "))
 
   (defun paf/org-present-end ()
-    ;; reset the text centring
+    ;; reset the text centering
     (visual-fill-column-mode 0)
     (visual-line-mode 0)
     (scroll-bar-mode 1)
@@ -3183,33 +2401,29 @@ This is following the excellent video from [[https://systemcrafters.net/emacs-ti
     ;; Clear the header line format by setting to `nil'
     (setq header-line-format nil))
 
-  (defun paf/org-present-prepare-slide (buffer-name heading)
+  (defun paf/org-present-prepare-slide (_buffer-name _heading)
     ;; Show only top-level headlines
     (org-overview)
-
     ;; Unfold the current entry
     (org-show-entry)
-
     ;; Show only direct subheadings of the slide but don't expand them
     (org-show-children))
 
   (use-package org-present
-    :config
-    (add-hook 'org-present-mode-hook 'paf/org-present-start)
-    (add-hook 'org-present-mode-quit-hook 'paf/org-present-end)
-    (add-hook 'org-present-after-navigate-functions 'paf/org-present-prepare-slide))
-
+    :commands org-present
+    :hook ((org-present-mode . paf/org-present-start)
+           (org-present-mode-quit . paf/org-present-end)
+           (org-present-after-navigate-functions . paf/org-present-prepare-slide)))
 #+end_src
 
 *** valign
-This enables aligining tables in a pixel-perfect way.
+This enables aligning tables in a pixel-perfect way.
 Note: adding the hook on org-mode does make it very very slow.
 #+begin_src emacs-lisp
   (use-package valign
-    ;; :hook (org-mode . valign-mode)
     :bind (("C-p t" . valign-table))
-    :config
-    (setq valign-fancy-bar t))
+    :custom
+    (valign-fancy-bar t))
 #+end_src
 
 *** easy-draw
@@ -3220,81 +2434,34 @@ This is a nice package to draw diagrams directly in emacs. Coming from this gith
 [[edraw:data=H4sIAIcLC2QAA6WSzW6DMAzHXyVyr5QkQLtRES67bg/BmgARDKqQNfD28/jY2MQ0qT0klmX7/7OdJN21IE5LWwo4HBmQUumitAKiAJ2rMp1uGwHc50D6t7rpBJTWXk6UOud8F/qtKWjAGKMoNKec+lo31VYij+OYjlFIE6PO9m90LwDvYbxzXdcCdnmeA+msaSsloGkbBURLAUqazO1fs3NVmPa9kUBomhTrUCuHhfez3CCFI8AMk0U3mqifZu6NR6vejt/tMJbnD8FI25Cek6SUmxj+OHH4GnT8BbpJOWL/T4DCl8yWX8I7fJdltfu5KFpIExW3+cID5nF2d/0TP6ANGcEleDj0Ym/WDaOx/hlH92YZWuDBL5l+AGuIuO3hAgAA]]
 
 #+begin_src emacs-lisp
-  ;(use-package eieio
-  ;  :ensure t)
-  (use-package svg
-    :if (display-graphic-p)
-    :ensure t)
   (use-package widget-mvc
-    :if (display-graphic-p)
-    :ensure t)
+    :if (display-graphic-p))
 
   (use-package edraw-org
     :if (display-graphic-p)
     :load-path (lambda () (expand-file-name "el-easydraw" paf-modules-directory))
-    :after (org)
-    :requires (svg)
+    :after org
     :config (edraw-org-setup-default))
 #+end_src
 
 *** org sticky headers
 Keeps the header visible even when it gets off the visible part of the buffer.
 #+begin_src emacs-lisp
-  (use-package org-sticky-header)
+  (use-package org-sticky-header
+    :commands org-sticky-header-mode)
 #+end_src
-
-*** Colorful bash output
-
-#+begin_src emacs-lisp
-(defun paf/colored-bash-output (raw)
-  (require 'ansi-color)
-  (mapcar
-   (lambda (line)
-     ;; Split line into cells, assuming Tab separation
-     (mapcar
-      (lambda (cell)
-        (if (string-empty-p cell)
-            cell
-          (with-temp-buffer
-            (insert cell)
-            ;; Apply ANSI color codes as text properties
-            (ansi-color-apply-on-region (point-min) (point-max))
-            (buffer-string))))
-      (split-string line "\t")))
-   ;; Split raw output into lines, removing empty lines
-   (split-string raw "\n" t)))
-#+end_src
-
-After this you should be able to color the output like this:
-
-#+begin_example
-#+BEGIN_ SRC bash :results value table :post paf/colored-bash-output(data)
-  # Example script emitting ANSI colors and tab-separated columns
-  GREEN='\e[32m'
-  RED='\e[31m'
-  NC='\e[0m' # No Color
-
-  echo -e "Status\tDetails"
-  echo -e "${GREEN}OK${NC}\tAll systems nominal."
-  echo -e "${RED}ERROR${NC}\tSomething went wrong."
-  echo -e "INFO\tJust some ${GREEN}green${NC} text here."
-#+END
-#+end_example
 
 *** Markdown
 This sets up the Markdown packages for tree-sitter, as well as exporting from orgmode.
-At the top of an orgmode file, one can add
-#+begin_src example :tangle no
-  # -*- mode: org; eval: (auto-org-md-mode 1) -*-
-#+end_src
-to have it auto-exported to Markdown.
+At the top of an orgmode file, one can add =# -*- mode: org; eval: (auto-org-md-mode 1) -*-= to have it auto-exported to Markdown.
 
 #+begin_src emacs-lisp
-  (use-package auto-org-md)  ;; automatically exports org to Markdown
-  ;; (use-package ox-qmd)       ;; the Markdown export infra
+  (use-package auto-org-md
+    :commands auto-org-md-mode)
 
   ;; Markdown modes
-  (use-package markdown-mode)
+  (use-package markdown-mode
+    :mode ("\\.md\\'" "\\.markdown\\'"))
   (use-package markdown-ts-mode)
 
   (defun paf/markdown-hiding-and-visual-lines ()
@@ -3305,7 +2472,6 @@ to have it auto-exported to Markdown.
 
   (with-eval-after-load 'markdown-mode
     (define-key markdown-mode-map (kbd "C-p m") #'paf/markdown-hiding-and-visual-lines))
-
 #+end_src
 
 ** My Setup
@@ -3316,7 +2482,7 @@ These are mostly org-config specific to me, myself and I.
   (global-set-key (kbd "C-c c") 'org-capture)
   (global-set-key (kbd "C-c a") 'org-agenda)
   (global-set-key (kbd "C-c b") 'org-switchb)
-  ;; added because on Chromoting/i3, Alt-<up> and Alt-<down> are changin window focus.
+  ;; added because on Chromoting/i3, Alt-<up> and Alt-<down> are changing window focus.
   (add-hook 'org-mode-hook
             (lambda ()
               (local-set-key (kbd "C-<up>") 'org-move-subtree-up)
@@ -3333,68 +2499,54 @@ These are mostly org-config specific to me, myself and I.
 
 **** Shortcut to show them
 #+begin_src emacs-lisp
-  (define-key org-mode-map (kbd "C-c z") #'org-toggle-link-display)
+  (with-eval-after-load 'org
+    (define-key org-mode-map (kbd "C-c z") #'org-toggle-link-display))
 #+end_src
 
 *** Colors and faces
-This colors the code blocks a bit more visibly.
+Color code blocks visibly, tone down property drawers, and highlight past/all-day agenda entries (deferred until =org-faces= / =org-agenda= load).
 #+begin_src emacs-lisp
-  (set-face-attribute 'org-block-begin-line nil :background "gray17")
-  (set-face-attribute 'org-block            nil :background "gray22")
-  (set-face-attribute 'org-block-end-line   nil :background "gray17")
-#+end_src
+  (with-eval-after-load 'org-faces
+    (set-face-attribute 'org-block-begin-line nil :background "gray17")
+    (set-face-attribute 'org-block            nil :background "gray22")
+    (set-face-attribute 'org-block-end-line   nil :background "gray17")
+    (set-face-attribute 'org-drawer           nil :foreground "gray50" :height 0.7))
 
-This renders property drawers less "in your face"
-#+begin_src emacs-lisp
-    (set-face-attribute 'org-drawer   nil
-                        :foreground "gray50" ;; "RoyalBlue3"
-                        :height 0.7)
-#+end_src
+  (with-eval-after-load 'org-agenda
+    (set-face-attribute 'org-agenda-calendar-sexp nil :foreground "dark orange")
+    (set-face-attribute 'org-agenda-current-time  nil :inherit 'org-time-grid :foreground "yellow" :weight 'bold)
+    (set-face-attribute 'org-agenda-date          nil :inherit 'org-agenda-structure :background "pale green" :foreground "black" :weight 'bold)
+    (set-face-attribute 'org-agenda-date-weekend  nil :inherit 'org-agenda-date :background "light blue" :weight 'bold))
 
-This makes the all-day events stand-out and be displayed before the calendar.
-#+begin_src emacs-lisp
-  (set-face-attribute 'org-agenda-calendar-sexp nil
-                      :foreground "dark orange")
-  ;;(setq org-sort-agenda-notime-is-late nil)
-#+end_src
-
-This renders the calendar date (at top of agenda) differently for past or future days
-(org-today)
-#+begin_src emacs-lisp
   (defface org-agenda-date-past
     '((t (:inherit org-agenda-date :weight bold :background "dim gray")))
     "Face used in agenda for past dates."
     :group 'org-faces)
 
   (defun my-org-agenda-get-day-face-fn (date)
-    "Return the face DATE should be displayed with., using special handling of past dates."
+    "Return the face DATE should be displayed with, using special handling of past dates."
     (let* ((date-absolute (calendar-absolute-from-gregorian date))
            (is-in-the-past (< date-absolute (org-today))))
-      (cond
-       (is-in-the-past 'org-agenda-date-past)
-       (t nil) ;; return nil calls the stock function.
-       )))
+      (when is-in-the-past 'org-agenda-date-past)))
 
-  (setq org-agenda-day-face-function 'my-org-agenda-get-day-face-fn)
+  (setq org-agenda-day-face-function #'my-org-agenda-get-day-face-fn)
 #+end_src
 *** org-modern
 #+begin_src emacs-lisp
   (use-package org-modern
     :after org
+    :custom
+    (org-modern-table nil)  ;; I find them ugly.
     :config
-    (setq org-modern-table nil)  ;; I find them ugly.
-    (global-org-modern-mode))
-
-  ;; (with-eval-after-load 'org (global-org-modern-mode))
+    (global-org-modern-mode 1))
 #+end_src
 *** Display settings
 my config for display.
 #+begin_src emacs-lisp
-  (setq org-hide-leading-stars 't)
-  (setq org-log-done 't)
-  (setq org-startup-folded 't)
-  (setq org-startup-indented 't)
-  (setq org-startup-folded 't)
+  (setq org-hide-leading-stars t)
+  (setq org-log-done t)
+  (setq org-startup-folded t)
+  (setq org-startup-indented t)
   (setq org-ellipsis "...")
 
   (setq org-time-stamp-formats '("<%Y-%m-%d %a>" . "<%Y-%m-%d %a %H:%M>"))
@@ -3404,27 +2556,21 @@ my config for display.
 #+begin_src emacs-lisp
   (use-package org-indent
     :ensure nil
+    :after org
     :custom
     (org-indent-indentation-per-level 2))
-#+end_src
-
-#+begin_src emacs-lisp
-  (defun paf/org-align-all-tags ()
-    "Align tags at the end of the line, or so."
-    (interactive)
-    (org-align-tags t))
 #+end_src
 
 *** org-habit
 #+begin_src emacs-lisp
   (use-package org-habit
     :ensure nil
-    :after org
-    :config
-    (setq org-habit-graph-column 38)
-    (setq org-habit-preceding-days 35)
-    (setq org-habit-following-days 10)
-    (setq org-habit-show-habits-only-for-today nil))
+    :after org-agenda
+    :custom
+    (org-habit-graph-column 38)
+    (org-habit-preceding-days 35)
+    (org-habit-following-days 10)
+    (org-habit-show-habits-only-for-today nil))
 #+end_src
 
 *** bash command
@@ -3574,13 +2720,11 @@ Track task dependencies, and dim them in the agenda.
 This enables a more fine-grained filtering of the agenda items.
 #+begin_src emacs-lisp
   (use-package org-super-agenda
-    :after org-habit
+    :after org-agenda
+    :custom-face
+    (org-super-agenda-header ((t (:inherit org-agenda-structure :overline t :height 1.2))))
     :config
-    (org-super-agenda-mode t))
-
-  (custom-set-faces
-   '(org-super-agenda-header ((t (:inherit org-agenda-structure :overline t :height 1.2)))))
-
+    (org-super-agenda-mode 1))
 #+end_src
 
 *** org-agenda
@@ -3658,98 +2802,30 @@ This enables a more fine-grained filtering of the agenda items.
   (setq org-agenda-skip-deadline-prewarning-if-scheduled 2)
 #+end_src
 
-**** Display location in agenda
-From some help on [[https://emacs.stackexchange.com/questions/26249/customize-text-after-task-in-custom-org-agenda-view][this page]] I think this could work:
-#+begin_src emacs-lisp
-  (defun paf/replace-many-regexp-in-string (text substitutions)
-    "Replaces a set of regexps in the text"
-    (dolist (elt substitutions text)
-      (setq text (replace-regexp-in-string (car elt) (cdr elt) text))))
-
-  (defcustom paf/my-location "ZRH"
-    "Location of the office, to filter agenda locations"
-    :type 'string
-    :group 'paf)
-
-  (require 'seq)
-  (defun paf/cleanup-location (loc)
-    "Remove unneeded fluff around location"
-    (let* ((clean-loc (paf/replace-many-regexp-in-string loc '(("([^)]*)" . "")
-                                                               ("\\[[^]]+\\]" . ""))))
-           (locs (seq-filter (lambda (e) (string-match-p (regexp-quote paf/my-location) e))
-                             (split-string clean-loc ",")))
-           (full-loc (mapconcat (lambda (e) (string-trim e)) locs ", ")))
-      (paf/replace-many-regexp-in-string full-loc '(("CH-ZRH" . "ZRH")
-                                                    ("\\([0-9]+\\)-\\([[a-zA-Z]+]\\)" . "\\1\\2")
-                                                    (" *$" . "")))))
-
-  ;; for testing
-  ;; (paf/cleanup-location "CH-ZRH-100-2-2-Riff Raff (2) [GVC, Phone], NYC-9TH-5-F - Packrat [GVC]")
-
-  (defun paf/org-agenda-get-location ()
-    "Gets the value of the LOCATION property"
-    (let* ((loc (org-entry-get (point) "LOCATION"))
-           (clean-loc (if loc (paf/cleanup-location loc) "")))
-      (if (> (length clean-loc) 0)
-          (concat "[" clean-loc "] ")
-        "")))
-
-  (defun paf/org-agenda-get-location-print ()
-    "Just prints the value of the extracted location to the echo area.
-Used for debugging."
-    (interactive)
-    (message (concat "'" (paf/org-agenda-get-location) "'")))
-#+end_src
-
-Also, to set this after org-mode has loaded ([[https://emacs.stackexchange.com/questions/19091/how-to-set-org-agenda-prefix-format-before-org-agenda-starts][see here]]):
-#+begin_src emacs-lisp :tangle no
-  (with-eval-after-load 'org-agenda
-    (add-to-list 'org-agenda-prefix-format
-                 '(agenda . "  %-12:c%?-12t%(paf/org-agenda-get-location)")))
-#+end_src
-
 **** text formatting
 These are some improved rendering of the calendar view.
 
-First, d12frosted's [[https://d12frosted.io/posts/2020-06-24-task-management-with-roam-vol2.html][post]] handles the category length:
+First, d12frosted's [[https://d12frosted.io/posts/2020-06-24-task-management-with-roam-vol2.html][post]] handles the category length (deferred until =org-agenda= loads so =org-roam= is not pulled in at startup):
 #+begin_src emacs-lisp
-  (require 'org-roam-extras)
   (defun paf/agenda-category (len)
     (paf/truncate-string (roam-extras/extract-agenda-category) len))
-    ;;(paf/truncate-string (or (org-get-category) "") len))
 
   (with-eval-after-load 'org-agenda
+    (require 'org-roam-extras)
     (setq org-agenda-prefix-format
-          '((agenda . " %i %-12(paf/agenda-category 12)%?-12t") ;%(paf/org-agenda-get-location)
+          '((agenda . " %i %-12(paf/agenda-category 12)%?-12t")
             (todo . " %i %-12(paf/agenda-category 12)")
             (tags . " %i %-12(paf/agenda-category 12)")
             (search . " %i %-12(paf/agenda-category 12)"))))
 #+end_src
 
-(setq org-agenda-prefix-format
-          '((agenda . " %i %-12(paf/agenda-category 12)%?-12t%(paf/org-agenda-get-location)% s")
-            (todo . " %i %-12(paf/agenda-category 12)")
-            (tags . " %i %-12(paf/agenda-category 12)")
-            (search . " %i %-12(paf/agenda-category 12)")))
-
-Displaying a grid of 3 hours seems better, as show by AbstProcDo's [[https://www.reddit.com/r/orgmode/comments/mbs4ia/my_agendatime_grid_segmented_by_3_hours/][post]]:
+Displaying a grid of 3 hours seems better, as shown by AbstProcDo's [[https://www.reddit.com/r/orgmode/comments/mbs4ia/my_agendatime_grid_segmented_by_3_hours/][post]]:
 #+begin_src emacs-lisp
   (setq org-agenda-time-grid
-        (quote ((daily today remove-match)
-                (600 900 1200 1500 1800 2100)
-                " ……………"
-                "" ;; ———————————————"
-                )))
-#+end_src
-
-**** colors and faces
-Make the calendar day info a bit more visible and contrasted.
-#+begin_src emacs-lisp
-;; Faces to make the calendar more colorful.
-(custom-set-faces
- '(org-agenda-current-time ((t (:inherit org-time-grid :foreground "yellow" :weight bold))))
- '(org-agenda-date ((t (:inherit org-agenda-structure :background "pale green" :foreground "black" :weight bold))))
- '(org-agenda-date-weekend ((t (:inherit org-agenda-date :background "light blue" :weight bold)))))
+        '((daily today remove-match)
+          (600 900 1200 1500 1800 2100)
+          " ……………"
+          ""))
 #+end_src
 
 **** now marker
@@ -3761,14 +2837,16 @@ A more visible current-time marker in the agenda
 **** auto-refresh
 #+begin_src emacs-lisp
   ;; will refresh it only if already visible
-  (run-at-time nil 180 'kiwon/org-agenda-redo-if-visible)
+  (run-at-time nil 180 #'kiwon/org-agenda-redo-if-visible)
 #+end_src
 
 **** auto-save org files when idle
-This will save them regularly when the idle for more than 10 minutes. It will also not run if when the lambda gets called the idle time is then less than 10 minutes.
+This will save them regularly when idle for more than 10 minutes (only if Org is loaded).
 #+begin_src emacs-lisp
   ;; One global timer; from org-mode-hook it leaked a new timer per org buffer.
-  (run-with-idle-timer 600 t 'org-save-all-org-buffers)
+  (run-with-idle-timer 600 t (lambda ()
+                               (when (featurep 'org)
+                                 (org-save-all-org-buffers))))
 #+end_src
 
 **** export
@@ -3793,6 +2871,7 @@ That's the export function to update the agenda view.
 #+begin_src emacs-lisp
   (use-package org-duration
     :ensure nil
+    :after org
     :config
     (setq org-duration-units
           `(("min" . 1)
@@ -3800,8 +2879,7 @@ That's the export function to update the agenda view.
             ("d" . ,(* 60 8))
             ("w" . ,(* 60 8 5))
             ("m" . ,(* 60 8 5 4))
-            ("y" . ,(* 60 8 5 4 10)))
-          )
+            ("y" . ,(* 60 8 5 4 10))))
     (org-duration-set-regexps))
 #+end_src
 
@@ -3904,21 +2982,18 @@ Very nice post on how to get capture templates from a file: [[https://joshrollin
 
 ***** Implement my own =AI= refiling.
 #+begin_src emacs-lisp
-  (require 'bookmark)
-
   (defun paf/refile-ai-targets ()
     "Does an org-refile-copy of an AI, with some linking and side-effects.
 
-          This does add a link to the original =AI= in the new task, as
-          well as mark the =AI= as done, and change the refiled target to a
-          =TODO=."
+  Adds a link to the original AI in the new task, marks the AI as done,
+  and changes the refiled target to TODO."
     (interactive)
     (org-back-to-heading)
     ;; without this, org-refile fails to setup bookmarks... go figure.
     (bookmark-maybe-load-default-file)
-    (let* ((orig-marker (point-marker))
+    (let* ((_orig-marker (point-marker))
            ;; make sure the to-be-filed entry has an ID
-           (orig-id (org-id-get-create)))
+           (_orig-id (org-id-get-create)))
       (save-window-excursion
         (org-refile 3 nil nil "Move AI")  ;; 3 => does a copy and not a move
         ;; Now we are back at the orig location, so force change the ID
@@ -3938,23 +3013,21 @@ Very nice post on how to get capture templates from a file: [[https://joshrollin
 #+end_src
 
 *** org-babel
-What kind of code block languages do I need
+What kind of code block languages do I need (deferred until Org loads).
 #+begin_src emacs-lisp
-(setq org-confirm-babel-evaluate 'nil) ; Don't ask before executing
+  (setq org-confirm-babel-evaluate nil) ; Don't ask before executing
 
-(org-babel-do-load-languages
- 'org-babel-load-languages
- '(
-   (R . t)
-   (dot . t)
-   (emacs-lisp . t)
-   (gnuplot . t)
-   (python . t)
-   ;;(ledger . t)
-   ;;(sh . t)
-   (latex . t)
-   (shell . t)
-  ))
+  (with-eval-after-load 'org
+    (org-babel-do-load-languages
+     'org-babel-load-languages
+     '((R . t)
+       (dot . t)
+       (emacs-lisp . t)
+       (gnuplot . t)
+       (latex . t)
+       (plantuml . t)
+       (python . t)
+       (shell . t))))
 #+end_src
 
 *** org-export
@@ -3966,20 +3039,23 @@ content filtering is done by adding a filter function to =org-export-filter-body
 #+begin_src emacs-lisp
   (use-package ox-odt
     :ensure nil
-    :defer)
+    :defer t)
   (use-package ox-taskjuggler
     :ensure nil
-    :defer)
+    :defer t
+    :custom
+    (org-taskjuggler-process-command "/usr/bin/tj3 --silent --no-color --output-dir %o %f")
+    (org-taskjuggler-project-tag "PRJ"))
 #+end_src
 
 Also make the exported references nicer, using the title as a handle.
 
 #+name: export-nice-ids
 #+begin_src emacs-lisp
-  (load-file (expand-file-name "org-export-nice-ids.el" paf-lisp-directory))
   (use-package ox
     :ensure nil
     :config
+    (load-file (expand-file-name "org-export-nice-ids.el" paf-lisp-directory))
     (advice-add #'org-export-get-reference :override #'alphapapa/org-export-get-reference))
 #+end_src
 
@@ -3987,19 +3063,14 @@ Also make the exported references nicer, using the title as a handle.
 This configures where the published files are ending up
 #+name: export-publish-config
 #+begin_src emacs-lisp
-  (require 'ox-publish)
-
   (setq paf-status-directory "~/www/org-status/")
 
   (setq org-publish-project-alist
-        '(
-          ("project-status"
+        '(("project-status"
            :base-directory "~/OrgFiles/"
            :base-extension "org"
-           ;;:select-tags "current"
            :publishing-directory "~/www/org-status/"
            :recursive nil
-           ;; :preparation-function org-run-source-blocks
            :publishing-function org-html-publish-to-html
            :headline-levels 6)
 
@@ -4011,20 +3082,30 @@ This configures where the published files are ending up
            :publishing-function org-publish-attachment)
 
           ("my-status"
-           :components ("project-status" "bigblow-theme"))
-          ))
+           :components ("project-status" "bigblow-theme"))))
 #+end_src
 
-And create an export-only config to start Emacs with it
+And create a standalone export-only config for headless batch publishing (without booting the full interactive Emacs config):
 #+begin_src emacs-lisp :noweb yes :tangle ~/.emacs.d/export-init.el
+  ;; -*- lexical-binding: t; -*-
+  ;; ===== this file was auto-tangled from emacs_setup.org =====
+  ;;
+  ;; Minimal Emacs init for headless/batch Org publishing (e.g. publishing
+  ;; the "my-status" project to ~/www/org-status/ without loading the full
+  ;; interactive configuration).
+  ;;
+  ;; Example usage:
+  ;;   emacs --batch -l ~/.emacs.d/export-init.el --eval '(org-publish "my-status")'
+
   ;; ========== ELPA setup
   <<export-melpa-setup>>
   ;; ========== My own variables
   <<export-location-variables>>
-  ;; ========== needed packagse and additional functions
+  ;; ========== needed packages and additional functions
   <<export-ox-packages>>
   <<export-nice-ids>>
   ;; ========== publish configuration
+  (require 'ox-publish)
   <<export-publish-config>>
 #+end_src
 
@@ -4058,25 +3139,22 @@ You could install the PlantUML JAR file with these snippets:
 
 #+begin_src emacs-lisp
   (use-package plantuml-mode
-    :config
-    (setq plantuml-jar-path (expand-file-name "plantuml.jar" paf-external-apps-directory))
+    :mode "\\.plantuml\\'"
+    :init
     (setq org-plantuml-jar-path (expand-file-name "plantuml.jar" paf-external-apps-directory))
-    ;; Let us edit PlantUML snippets in plantuml-mode within orgmode
-    (add-to-list 'org-src-lang-modes '("plantuml" . plantuml))
-    ;; make it load this language (for export ?)
-    (org-babel-do-load-languages 'org-babel-load-languages '((plantuml . t)))
-    ;; and re-display images after update
-    (add-hook 'org-babel-after-execute-hook 'org-redisplay-inline-images)
-    ;; Enable plantuml-mode for PlantUML files
-    (add-to-list 'auto-mode-alist '("\\.plantuml\\'" . plantuml-mode)))
+    (with-eval-after-load 'org
+      (add-to-list 'org-src-lang-modes '("plantuml" . plantuml))
+      (add-hook 'org-babel-after-execute-hook #'org-redisplay-inline-images))
+    :custom
+    (plantuml-jar-path (expand-file-name "plantuml.jar" paf-external-apps-directory)))
 #+end_src
 
 *** yankpad
 Check out the [[https://kungsgeten.github.io/yankpad.html][blog post]] (and the [[https://kungsgeten.github.io/yankpad13.html][follow-up]]) and the [[https://github.com/Kungsgeten/yankpad][package docs]].
 #+begin_src emacs-lisp
   (use-package yankpad
-    :init
-    (setq yankpad-file (org-relative "Templates/yankpad.org"))
+    :custom
+    (yankpad-file (org-relative "Templates/yankpad.org"))
     :bind (("C-p y m"  . yankpad-map)
            ("C-p y e" . yankpad-expand)))
 #+end_src
@@ -4084,26 +3162,24 @@ Check out the [[https://kungsgeten.github.io/yankpad.html][blog post]] (and the 
 * Stuff for AI
 ** GPTel / Aidermacs
 
-To setup Aider in a directory, follow the venv setup (with direnv) then install Aider like so:
-
-#+begin_src bash :tangle no
-  pip install aider-install
-  aider-install
-#+end_src
+To setup Aider in a directory, follow the venv setup (with direnv) then run =pip install aider-install && aider-install=.
 
 #+begin_src emacs-lisp
   (when private-use-only
     (use-package aidermacs
       :bind ("C-p A" . aidermacs-transient-menu)
+      :custom
+      (aidermacs-extra-args '("--cache-prompts"))
+      (aidermacs-default-chat-mode 'architect)
+      (aidermacs-architect-model "openrouter/anthropic/claude-opus-4.7")
+      (aidermacs-default-model "openrouter/anthropic/claude-sonnet-4.6")
+      (aidermacs-backend 'eat)
       :config
-      (setq aidermacs-default-model "openrouter/anthropic/claude-opus-4.6")
-      (setq aidermacs-extra-args '("--no-auto-accept-architect"))
-      (setq aidermacs-backend 'eat)
-      (put 'aidermacs-program 'safe-local-variable #'stringp)))
+      (setenv "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS" "true")
+      (put 'aidermacs-program 'safe-local-variable #'stringp))
 
-  (when private-use-only
     (use-package gptel
-      :if private-use-only
+      :commands (gptel gptel-send gptel-menu)
       :config
       (setq gptel-model 'gemini-3.1-pro-preview)
       (setq gptel-backend (gptel-make-gemini "Gemini"
@@ -4111,11 +3187,25 @@ To setup Aider in a directory, follow the venv setup (with direnv) then install 
                             :stream t))))
 #+end_src
 
+** Claude Code IDE
+
+This is the code from https://github.com/manzaltu/claude-code-ide.el.
+Install the Claude CLI first (see [[https://code.claude.com/docs][docs]]: =curl -fsSL https://claude.ai/install.sh | bash=).
+
+#+begin_src emacs-lisp
+  (use-package claude-code-ide
+    :vc (:url "https://github.com/manzaltu/claude-code-ide.el"
+              :rev :newest)
+    :bind ("C-p C" . claude-code-ide-menu)
+    :config
+    (claude-code-ide-emacs-tools-setup)) ; Optionally enable Emacs MCP tools
+#+end_src
+
 ** Tools to help integrate with agents
 #+begin_src emacs-lisp
   (use-package agent-utils
     :ensure nil
-    :bind ("C-P R" . paf/file-reference-copy))
+    :bind ("C-p R" . paf/file-reference-copy))
 #+end_src
 
 ** Managing skills (ox-skills)
@@ -4124,6 +3214,7 @@ This package (https://github.com/gicrisf/ox-skills) helps to avoid having to wri
 
 #+begin_src emacs-lisp
   (use-package ox-skills
+    :after ox
     :vc (:url "https://github.com/gicrisf/ox-skills"
               :rev :newest
               :branch "main"))
@@ -4132,12 +3223,7 @@ This package (https://github.com/gicrisf/ox-skills) helps to avoid having to wri
 * One-time Initial Setup
 I have my config in directory =~/Emacs= which is where I clone this repository. The config setup is maintained purely in the =~/Emacs/emacs_setup.org= file.
 
-To bootstrap the process on a new machine, all you need is to run
-
-#+begin_src bash :tangle no
-  cd <dir-where-you-expanded-the-git-repository>
-  bash ./onetime_setup.sh
-#+end_src
+To bootstrap the process on a new machine, run =cd <repo-dir> && bash ./onetime_setup.sh=.
 
 In your =~/.emacs= file, all you need to add is
 
@@ -4260,18 +3346,17 @@ This script is then used to install the needed packages on the system.
 currently it does not a good job of figuring out the diff between OSX, Linux, Termux (Android) and Windows.
 
 ** Recompile all packages
-This will force-recompile everything in =~/.emacs.d/elpa/...= Just run =M-:= and then enter this:
-#+begin_src emacs-lisp :tangle no
+This will force-recompile everything in =~/.emacs.d/elpa/...= — run =M-:= and enter:
+#+begin_example
   (progn
     (byte-recompile-directory package-user-dir 0 'force)
     (byte-recompile-directory paf-lisp-directory 0 'force)
     (byte-recompile-directory paf-modules-directory 0 'force))
-#+end_src
-or simply =C-x C-e= at the end of that line.
+#+end_example
 
 * The End
 #+begin_src emacs-lisp
-  (load-file custom-file)
+  (load custom-file 'noerror)
   ;; ============ end of emacs_setup.org ====================
   ;;  (profiler-stop)
   ;;  (profiler-report)

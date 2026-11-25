@@ -32,15 +32,6 @@ if [[ "$(uname -m)" == "x86_64" ]]; then
   install_pkg pandoc
 fi
 
-# org-roam needs this binary
-if [[ "$(uname -o)" == "Android" ]]; then
-    install_pkg -x sqlite3 sqlite
-else
-    install_pkg -x sqlite3 sqlite3
-fi
-# Make sure there is a C compiler for emacsql-sqlite
-[[ -n "$(which cc)" ]] || install_pkg -x cc clang
-
 # Install reveal.js
 if [[ -d "${APPDIR}/reveal.js" ]]; then
   echo "Reveal already installed"

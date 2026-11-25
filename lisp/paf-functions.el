@@ -1,13 +1,36 @@
-;;; paf-functions.el --- collection of random functions -*- lexical-binding: t; -*-
+;;; paf-functions.el --- Collection of personal helper functions -*- lexical-binding: t; -*-
 
 ;;; Commentary:
+;; Personal utility commands and reusable helpers (including functions parked
+;; here from emacs_setup.org for future reuse).
 
 ;;; Code:
+
+(require 'seq)
+(require 'subr-x)
+
+(declare-function ansi-color-apply-on-region "ansi-color")
+(declare-function calc-eval "calc")
+(declare-function ledger-mode-clean-buffer "ledger-mode")
+(declare-function ledger-sort-buffer "ledger-mode")
+(declare-function org-align-tags "org")
+(declare-function org-back-to-heading "org")
+(declare-function org-at-heading-p "org")
+(declare-function org-heading-components "org")
+(declare-function org-entry-get "org")
+(declare-function org-re-timestamp "org")
+(declare-function org-time-stamp-format "org")
+(declare-function org-element-at-point "org-element")
+(declare-function org-element-timestamp-parser "org-element")
+(declare-function org-timestamp-format "org-element")
+(declare-function org-gcal--get-time-and-desc "org-gcal")
+(declare-function org-gcal--format-iso2org "org-gcal")
+(defvar org-gcal-local-timezone)
 
 ;; Function to run a hook only once
 ;; Found here: https://emacs.stackexchange.com/questions/3323/is-there-any-way-to-run-a-hook-function-only-once
 (defmacro add-hook-run-once (hook function &optional append local)
-  "Like add-hook, but remove the hook after it is called"
+  "Like `add-hook', but remove the hook after it is called."
   (let ((sym (make-symbol "#once")))
     `(progn
        (defun ,sym ()
@@ -16,31 +39,15 @@
        (add-hook ,hook ',sym ,append ,local))))
 
 (defun paf/truncate-string (text &optional len ellipsis)
-    "Truncate the text to a given length.
+  "Truncate TEXT to LEN columns using built-in `truncate-string-to-width'.
+Defaults ELLIPSIS to \"…\"."
+  (if (numberp len)
+      (truncate-string-to-width text len nil nil (or ellipsis "…"))
+    text))
 
-  When LEN is a number, resulting string is truncated at that length.
-  If the length is bigger, then '...' is added at the end.
-
-  Usage example:
-
-    (setq org-agenda-prefix-format
-          '((agenda . \" %(paf/truncate-string (roam-extras/extract-agenda-category) 12) %?-12t %12s\")))
-
-  Refer to `org-agenda-prefix-format' for more information."
-    (interactive)
-    (if (and (numberp len) (> (length text) len))
-        (let* ((used-ellipsis (if (eq ellipsis nil) "…" ellipsis))
-               (ellipsis-length (length used-ellipsis))
-               (short-text (substring text 0 (- len ellipsis-length))))
-          (format "%s%s" short-text used-ellipsis))
-      text))
-
-  ;; (setq paf-tests/truncate (paf/truncate-string "Here is some long text" 10))
-
-
-;; It actually computes the entire arithmetic expression that is selected, and
-;; replaces it with the numerical result.
+;; Compute the arithmetic expression selected in region and replace it.
 (defun apply-function-to-region (fn)
+  "Apply FN to the active region and replace it with the result."
   (interactive "XFunction to apply to region: ")
   (save-excursion
     (let* ((beg (region-beginning))
@@ -53,39 +60,150 @@
            (new-end (+ beg (length resulting-text))))
       (kill-region beg end)
       (insert resulting-text)
-      ;; set the active region again if it was set originally.
-      (if had-region
-          (progn
-            (goto-char beg)
-            (push-mark new-end)
-            (setq mark-active t))))))
+      ;; Restore active region if it was active originally.
+      (when had-region
+        (goto-char beg)
+        (push-mark new-end)
+        (setq mark-active t)))))
 
 (defun paf/sum-amount (expression)
-  "Computes the sum from the arith expression given as argument."
+  "Compute the sum from the arithmetic EXPRESSION string."
   (format "%.2f" (string-to-number (calc-eval expression))))
 
 (defun paf/sum-amount-of-region ()
-  "Takes the region as an arithmetic expr, and replaces it with its sum."
+  "Evaluate the region as an arithmetic expression and replace it with its sum."
   (interactive)
-  (if (use-region-p)
-      (progn
-        (apply-function-to-region 'paf/sum-amount)
-        (goto-char (region-end)))))
+  (when (use-region-p)
+    (apply-function-to-region #'paf/sum-amount)
+    (goto-char (region-end))))
 
-;; Adapted from here: http://www.emacswiki.org/emacs/DuplicateLines
 (defun paf/uniquify-region-lines (beg end)
-  "Remove duplicate adjacent lines in region."
+  "Remove duplicate lines in region BEG..END."
   (interactive "*r")
-  (save-excursion
-    (goto-char beg)
-    (while (re-search-forward "^\\(.*\n\\)\\1+" end t)
-      (replace-match "\\1"))))
+  (delete-duplicate-lines beg end nil t))
 
-(defun paf/sort-and-uniquify-region ()
-  "Remove duplicates and sort lines in region."
+(defun paf/sort-and-uniquify-region (beg end)
+  "Sort lines and remove duplicates in region BEG..END."
+  (interactive "*r")
+  (sort-lines nil beg end)
+  (delete-duplicate-lines beg end nil t))
+
+;; --- Ledger helpers (kept for reuse) ---
+
+(defun single-lines-only ()
+  "Replace multiple blank lines with a single blank line."
   (interactive)
-  (sort-lines nil (region-beginning) (region-end))
-  (paf/uniquify-region-lines (region-beginning) (region-end)))
+  (goto-char (point-min))
+  (while (re-search-forward "\\(^\\s-*$\\)\n" nil t)
+    (replace-match "\n")
+    (forward-char 1)))
+
+(defun paf/cleanup-ledger-buffer ()
+  "Clean up and sort the current ledger buffer."
+  (interactive)
+  (delete-trailing-whitespace)
+  (single-lines-only)
+  (ledger-mode-clean-buffer)
+  (ledger-sort-buffer))
+
+;; --- Org / Agenda helpers (kept for reuse) ---
+
+(defun paf/replace-many-regexp-in-string (text substitutions)
+  "Apply each (REGEXP . REP) pair in SUBSTITUTIONS sequentially to TEXT."
+  (dolist (elt substitutions text)
+    (setq text (replace-regexp-in-string (car elt) (cdr elt) text))))
+
+(defcustom paf/my-location "ZRH"
+  "Location of the office, used to filter agenda locations."
+  :type 'string
+  :group 'paf)
+
+(defun paf/cleanup-location (loc)
+  "Remove unneeded fluff around location string LOC."
+  (let* ((clean-loc (paf/replace-many-regexp-in-string loc '(("([^)]*)" . "")
+                                                             ("\\[[^]]+\\]" . ""))))
+         (locs (seq-filter (lambda (e) (string-match-p (regexp-quote paf/my-location) e))
+                           (split-string clean-loc ",")))
+         (full-loc (mapconcat #'string-trim locs ", ")))
+    (paf/replace-many-regexp-in-string full-loc '(("CH-ZRH" . "ZRH")
+                                                  ("\\([0-9]+\\)-\\([[a-zA-Z]+]\\)" . "\\1\\2")
+                                                  (" *$" . "")))))
+
+(defun paf/org-agenda-get-location ()
+  "Return the formatted LOCATION property for the current Org entry."
+  (let* ((loc (org-entry-get (point) "LOCATION"))
+         (clean-loc (if loc (paf/cleanup-location loc) "")))
+    (if (> (length clean-loc) 0)
+        (concat "[" clean-loc "] ")
+      "")))
+
+(defun paf/org-agenda-get-location-print ()
+  "Print the extracted location to the echo area for debugging."
+  (interactive)
+  (message "'%s'" (paf/org-agenda-get-location)))
+
+(defun paf/org-align-all-tags ()
+  "Align all Org tags in the current buffer."
+  (interactive)
+  (org-align-tags t))
+
+(defun paf/org-timestamp-in-entry ()
+  "Find the first timestamp in the current Org entry, or nil if none."
+  (interactive)
+  (let* ((org-elem (save-excursion
+                     (org-back-to-heading)
+                     (org-element-at-point)))
+         (org-heading (plist-get org-elem 'headline))
+         (elem-min (plist-get org-heading :begin))
+         (elem-max (plist-get org-heading :end))
+         (timestamp-re (org-re-timestamp 'all)))
+    (save-excursion
+      (goto-char elem-min)
+      (when (re-search-forward timestamp-re elem-max t)
+        (goto-char (match-beginning 0))
+        (org-element-timestamp-parser)))))
+
+(defun paf/replace-current-heading (new-text)
+  "Replace Org heading at point with NEW-TEXT."
+  (interactive "sNew Title: ")
+  (when (org-at-heading-p)
+    (let ((hl-text (nth 4 (org-heading-components))))
+      (unless (or (null hl-text)
+                  (string-match-p "^[ \t]*:[^:]+:$" hl-text))
+        (beginning-of-line)
+        (when (search-forward hl-text (line-end-position) t)
+          (replace-match new-text t t))))))
+
+(defun paf/org-gcal-date-as-heading ()
+  "Replace the current Org heading with its org-gcal / entry date."
+  (interactive)
+  (save-excursion
+    (let* ((time-desc (org-gcal--get-time-and-desc))
+           (start-date (plist-get time-desc :start))
+           (elem-timestamp (paf/org-timestamp-in-entry))
+           (formatted-date
+            (if start-date
+                (org-gcal--format-iso2org start-date org-gcal-local-timezone)
+              (org-timestamp-format elem-timestamp (org-time-stamp-format t t)))))
+      (org-back-to-heading)
+      (paf/replace-current-heading
+       (format "[%s]" (substring formatted-date 1 (- (length formatted-date) 1)))))))
+
+(defun paf/colored-bash-output (raw)
+  "Convert ANSI-colored tab-separated RAW output into a propertized Org table."
+  (require 'ansi-color)
+  (mapcar
+   (lambda (line)
+     (mapcar
+      (lambda (cell)
+        (if (string-empty-p cell)
+            cell
+          (with-temp-buffer
+            (insert cell)
+            (ansi-color-apply-on-region (point-min) (point-max))
+            (buffer-string))))
+      (split-string line "\t")))
+   (split-string raw "\n" t)))
 
 (provide 'paf-functions)
-;;; paf-functions ends here
+;;; paf-functions.el ends here
