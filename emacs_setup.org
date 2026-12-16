@@ -462,12 +462,7 @@ This package brings some commands based on build-in search. See [[https://github
      consult-source-project-recent-file
      :preview-key "M-.")
 
-    (setq consult-narrow-key "<")
-
-    ;; Integrate Perspective buffer source into `consult-buffer'.
-    (with-eval-after-load 'perspective
-      (consult-customize consult-source-buffer :hidden t :default nil)
-      (add-to-list 'consult-buffer-sources persp-consult-source)))
+    (setq consult-narrow-key "<"))
 #+end_src
 
 ** Corfu
@@ -545,21 +540,6 @@ See [[https://github.com/karthink/popper][github:popper]] for more information.
     :config
     (require 'project)
     (popper-mode +1))
-#+end_src
-
-** [[https://github.com/nex3/perspective-el][perspective]]
-#+begin_src emacs-lisp
-  (use-package perspective
-    :demand t
-    :bind (("C-x C-b" . persp-list-buffers)
-           ("C-x k" . persp-kill-buffer*))
-    :custom
-    (persp-mode-prefix-key (kbd "C-c M-p"))
-    (persp-state-default-file
-     (expand-file-name "perspective.save" user-emacs-directory))
-    :hook (kill-emacs . persp-state-save)
-    :config
-    (persp-mode 1))
 #+end_src
 
 ** display some buffer in a particular location
