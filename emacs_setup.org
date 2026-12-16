@@ -269,9 +269,10 @@ Start the background server, so we can use emacsclient. This sets it up for this
 This should automatically convert any files with dos or Mac line endings into Unix style ones. Code found [[https://www.emacswiki.org/emacs/EndOfLineTips][here]].
 #+begin_src emacs-lisp
   (defun no-junk-please-we-are-unixish ()
-    (let ((coding-str (symbol-name buffer-file-coding-system)))
-      (when (string-match "-\\(?:dos\\|mac\\)$" coding-str)
-        (set-buffer-file-coding-system 'unix))))
+    (when (and buffer-file-coding-system (not buffer-read-only))
+      (let ((coding-str (symbol-name buffer-file-coding-system)))
+        (when (string-match "-\\(?:dos\\|mac\\)$" coding-str)
+          (set-buffer-file-coding-system 'unix)))))
 
   (add-hook 'find-file-hook 'no-junk-please-we-are-unixish)
 #+end_src
@@ -281,7 +282,7 @@ Use =auto-revert=, which reloads a file if it's updated on disk
 and not modified in the buffer. Also make it reload dired when new files are added.
 #+begin_src emacs-lisp
   (setq global-auto-revert-non-file-buffers t)
-  (setq global-auto-revert-ignore-modes '(eat))
+  (setq global-auto-revert-ignore-modes '(eat-mode))
   (global-auto-revert-mode 1)
 #+end_src
 
@@ -498,7 +499,9 @@ Temporarily maximize a buffer.
 #+begin_src emacs-lisp
   (defun paf/toggle-maximize-buffer () "Maximize buffer"
          (interactive)
-         (if (= 1 (length (window-list)))
+         ;; Ignore `no-delete-other-windows' side windows so toggling back works when one is docked.
+         (if (= 1 (seq-count (lambda (w) (not (window-parameter w 'no-delete-other-windows)))
+                             (window-list nil 'nomini)))
              (jump-to-register '_)
            (progn
              (window-configuration-to-register '_)
@@ -550,7 +553,8 @@ See [[https://github.com/karthink/popper][github:popper]] for more information.
     (let ((buffer (current-buffer))
           (slot-number (or slot-index 0)))
       (with-current-buffer buffer
-        (delete-window)
+        (when (eq (window-deletable-p) t)
+          (delete-window))
         (display-buffer-in-side-window
          buffer `((side . ,side)
                   (slot . ,slot-number)
@@ -576,7 +580,8 @@ See [[https://github.com/karthink/popper][github:popper]] for more information.
     (interactive)
     (let ((buffer (current-buffer)))
       (with-current-buffer buffer
-        (delete-window)
+        (when (eq (window-deletable-p) t)
+          (delete-window))
         (display-buffer buffer))))
 #+end_src
 
@@ -1278,10 +1283,7 @@ NOTE* assigns =hui-search-web= to =C-c C-/= to not clobber the later used =C-c /
 #+begin_src emacs-lisp
   (use-package d2-mode)
 
-  (use-package ob-d2
-    :after org
-    :config
-    (add-to-list 'org-babel-load-languages '(d2 . t)))
+  (use-package ob-d2)
 #+end_src
 
 ** GnuPlot
@@ -1735,8 +1737,11 @@ Taken from Prot's video: https://youtu.be/pSvsAutseO0?si=3eXYVh9rKIUdSsuj&t=874
   (setq ediff-window-setup-function 'ediff-setup-windows-plain)
 
   ;; Always expand org buffers in ediff mode.
-  (with-eval-after-load 'outline
-   (add-hook 'ediff-prepare-buffer-hook #'org-show-all))
+  (with-eval-after-load 'org
+    (add-hook 'ediff-prepare-buffer-hook
+              (lambda ()
+                (when (derived-mode-p 'org-mode)
+                  (org-fold-show-all)))))
 #+end_src
 
 *** Compare to clipboard
@@ -2226,15 +2231,15 @@ Found on [[https://magnus.therning.org/2021-07-23-keeping-todo-items-in-org-roam
 #+begin_src emacs-lisp
   (use-package org-roam-extras
     :ensure nil
-    :after org-roam
-    :config
+    :init
     (setq roam-extras-todo-tag-name "project")
-    ;; set the todo tag to roam files when they contain tasks
-    (add-hook 'find-file-hook #'roam-extras/update-todo-tag)
-    (add-hook 'before-save-hook #'roam-extras/update-todo-tag)
-    ;; update the agenda-files just before constructing the agenda
-    (advice-add 'org-agenda :before #'roam-extras/add-todo-files)
-    (advice-add 'org-agenda :after #'roam-extras/restore-todo-files))
+    (autoload #'roam-extras/with-todo-files "org-roam-extras")
+    ;; Advise the autoloaded `org-agenda' at startup so the very first `C-c a' includes roam TODOs.
+    (advice-add 'org-agenda :around #'roam-extras/with-todo-files)
+    (with-eval-after-load 'org-roam
+      (require 'org-roam-extras)
+      ;; set the todo tag to roam files when they contain tasks
+      (add-hook 'before-save-hook #'roam-extras/update-todo-tag)))
 #+end_src
 
 *** org-reveal
@@ -3001,6 +3006,7 @@ What kind of code block languages do I need (deferred until Org loads).
     (org-babel-do-load-languages
      'org-babel-load-languages
      '((R . t)
+       (d2 . t)
        (dot . t)
        (emacs-lisp . t)
        (gnuplot . t)
@@ -3046,8 +3052,8 @@ This configures where the published files are ending up
   (setq paf-status-directory "~/www/org-status/")
 
   (setq org-publish-project-alist
-        '(("project-status"
-           :base-directory "~/OrgFiles/"
+        `(("project-status"
+           :base-directory ,(file-name-as-directory org-directory)
            :base-extension "org"
            :publishing-directory "~/www/org-status/"
            :recursive nil

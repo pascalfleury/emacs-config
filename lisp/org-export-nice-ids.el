@@ -1,3 +1,4 @@
+(require 'cl-lib)
 
 ;; Does some better naming of IDs when exporting anchors in HTML files.
 ;; Source: https://github.com/alphapapa/unpackaged.el#export-to-html-with-useful-anchors
@@ -64,17 +65,16 @@
                                                   eos)
                                               ,place)
                                 ;; HACK: `s1' instead of a gensym.
-                                (-let* (((s1 suffix) (list (match-string 1 ,place)
-                                                           (match-string 2 ,place)))
-                                        (suffix (if suffix
-                                                    (string-to-number suffix)
-                                                  0)))
+                                (let* ((s1 (match-string 1 ,place))
+                                       (suffix (match-string 2 ,place))
+                                       (suffix (if suffix
+                                                   (string-to-number suffix)
+                                                 0)))
                                   (setf ,place (format "%s--%s" s1 (cl-incf suffix)))))))
     (let* ((title (org-element-property :raw-value datum))
            (ref (paf/simplify-anchor (substring-no-properties title)))
            (parent (org-element-property :parent datum)))
-      (while (--any (equal ref (car it))
-                    cache)
+      (while (assoc ref cache)
         ;; Title not unique: make it so.
         (if parent
             ;; Append ancestor title.

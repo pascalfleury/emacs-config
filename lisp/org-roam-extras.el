@@ -6,16 +6,22 @@
 ;;       need to find otu how to implement this functionality here, or
 ;;       ditch org-roam.
 
-(require 'org-roam)
+(require 'org)
+(require 'org-element)
+
+(defvar org-agenda-files)
+(defvar org-roam-db-autosync-mode)
+(declare-function org-roam-get-keyword "org-roam-utils")
+(declare-function org-roam-set-keyword "org-roam-utils")
+(declare-function org-roam-file-p "org-roam")
+(declare-function org-roam-db-sync "org-roam-db")
+(declare-function org-roam-node-tags "org-roam-node")
+(declare-function org-roam-node-list "org-roam-node")
+(declare-function org-roam-node-file "org-roam-node")
 
 (defcustom roam-extras-todo-tag-name "todo"
   "The tag to use to mark files containing org-mode todo items."
   :type '(string)
-  :group 'org-roam-extras)
-
-(defcustom roam-extras-org-agenda-files-cache nil
-  "Keeps the original org-agenda-files while it tweaks it."
-  :type 'sexp
   :group 'org-roam-extras)
 
 (defun roam-extras/extract-agenda-category ()
@@ -90,7 +96,8 @@ tasks."
 
 (defun roam-extras/update-todo-tag ()
   "Update TODO tag in the current buffer."
-  (when (and (not (active-minibuffer-window))
+  (when (and (not buffer-read-only)
+             (not (active-minibuffer-window))
              (org-roam-file-p))
     (org-with-point-at 1
       (let* ((tags (roam-extras/get-filetags))
@@ -102,7 +109,9 @@ tasks."
 
 (defun roam-extras/todo-files ()
   "Return a list of roam files containing todo tag."
-  (org-roam-db-sync)
+  (require 'org-roam)
+  (unless (bound-and-true-p org-roam-db-autosync-mode)
+    (org-roam-db-sync))
   (let ((todo-nodes (seq-filter (lambda (n)
                                   (seq-contains-p (org-roam-node-tags n) roam-extras-todo-tag-name))
                                  (org-roam-node-list))))
@@ -110,16 +119,11 @@ tasks."
 
 (defun roam-extras/update-todo-files (&rest _)
   "Sets the value of `org-agenda-files' to only relevant org-roam files."
-  (setq roam-extras-org-agenda-files-cache org-agenda-files)
   (setq org-agenda-files (roam-extras/todo-files)))
 
-(defun roam-extras/add-todo-files (&rest _)
-  "Extends the value of `org-agenda-files' with relevant org-roam files."
-  (setq roam-extras-org-agenda-files-cache org-agenda-files)
-  (setq org-agenda-files (append org-agenda-files (roam-extras/todo-files))))
-
-(defun roam-extras/restore-todo-files (&rest _)
-  "Extends the value of `org-agenda-files' with relevant org-roam files."
-  (setq org-agenda-files roam-extras-org-agenda-files-cache))
+(defun roam-extras/with-todo-files (orig-fn &rest args)
+  "Call ORIG-FN with ARGS while `org-agenda-files' includes roam TODO files."
+  (let ((org-agenda-files (append org-agenda-files (roam-extras/todo-files))))
+    (apply orig-fn args)))
 
 (provide 'org-roam-extras)

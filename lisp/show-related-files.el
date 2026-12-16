@@ -29,7 +29,6 @@
 ;;; Code:
 
 (require 'windmove)
-(require 'rotate-among-files)
 (require 'cl-lib)
 
 (defcustom paf/max-rotate-iterations 5
@@ -90,6 +89,9 @@ Uses `paf/rotate-function` to find related files and slots them by type."
         (push initial-file others)))
 
     ;; Collect and slot files until cycle or limit
+    (when (and (eq paf/rotate-function 'google-rotate-among-files)
+               (not (fboundp 'google-rotate-among-files)))
+      (require 'rotate-among-files))
     (catch 'cycled
       (dotimes (i paf/max-rotate-iterations)
         (funcall paf/rotate-function)
@@ -119,9 +121,11 @@ Uses `paf/rotate-function` to find related files and slots them by type."
   (let ((files (paf/get-related-files-list))
         (original-window (selected-window)))
 
-    (dolist (file (cdr files))
-      (paf/get-window-to-right)
-      (find-file file))
+    (when files
+      (find-file (car files))
+      (dolist (file (cdr files))
+        (paf/get-window-to-right)
+        (find-file file)))
 
     (select-window original-window)))
 

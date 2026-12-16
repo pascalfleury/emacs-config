@@ -21,6 +21,7 @@
 (declare-function org-re-timestamp "org")
 (declare-function org-time-stamp-format "org")
 (declare-function org-element-at-point "org-element")
+(declare-function org-element-property "org-element")
 (declare-function org-element-timestamp-parser "org-element")
 (declare-function org-timestamp-format "org-element")
 (declare-function org-gcal--get-time-and-desc "org-gcal")
@@ -126,7 +127,7 @@ Defaults ELLIPSIS to \"…\"."
                            (split-string clean-loc ",")))
          (full-loc (mapconcat #'string-trim locs ", ")))
     (paf/replace-many-regexp-in-string full-loc '(("CH-ZRH" . "ZRH")
-                                                  ("\\([0-9]+\\)-\\([[a-zA-Z]+]\\)" . "\\1\\2")
+                                                  ("\\([0-9]+\\)-\\([a-zA-Z]+\\)" . "\\1\\2")
                                                   (" *$" . "")))))
 
 (defun paf/org-agenda-get-location ()
@@ -153,9 +154,8 @@ Defaults ELLIPSIS to \"…\"."
   (let* ((org-elem (save-excursion
                      (org-back-to-heading)
                      (org-element-at-point)))
-         (org-heading (plist-get org-elem 'headline))
-         (elem-min (plist-get org-heading :begin))
-         (elem-max (plist-get org-heading :end))
+         (elem-min (org-element-property :begin org-elem))
+         (elem-max (org-element-property :end org-elem))
          (timestamp-re (org-re-timestamp 'all)))
     (save-excursion
       (goto-char elem-min)
